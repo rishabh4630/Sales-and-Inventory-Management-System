@@ -1312,3 +1312,7 @@ def search():
 if __name__ == "__main__":
     init_db()
     app.run(host="127.0.0.1", port=5000, debug=False)
+else:
+    # Under gunicorn (Render) __name__ is "app", not "__main__" -- without
+    # this the tables are never created and every DB route returns 500.
+    init_db()
