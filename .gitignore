@@ -1,0 +1,24 @@
+# Visual Studio / VB.NET
+bin/
+obj/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+.vs/
+
+# Build outputs
+*.exe
+*.dll
+*.pdb
+*.cache
+*.resources
+
+# SQL Server database files (live DB) — use DATABASE/INVENTORY.bak to restore instead
+*.mdf
+*.ldf
+*.ndf
+
+# OS
+Thumbs.db
+Desktop.ini
