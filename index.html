@@ -3,25 +3,25 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>NexusERP Pro v2 | API-Powered Sales & Inventory Suite</title>
+    <title>NexusERP Pro v3.0 | Ultimate Sales & Inventory Suite</title>
     <link rel="stylesheet" href="assets/css/style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+    <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
-<body>
+<body data-theme="light">
 
-    <!-- LOGIN OVERLAY (frmlogin + frmnewuser) -->
+    <!-- LOGIN OVERLAY -->
     <div id="auth-screen" class="auth-wrapper">
         <div class="auth-card">
             <div class="auth-brand">
                 <div class="brand-icon"><i class="fa-solid fa-boxes-stacked"></i></div>
                 <h1>Nexus<span>ERP</span></h1>
-                <p>Enterprise Sales & Inventory Management (API Edition)</p>
+                <p>Enterprise Sales & Inventory Management (Ultimate v3.0)</p>
             </div>
 
-            <!-- Login Form -->
             <form id="login-form" class="auth-form active">
                 <h2>Welcome Back</h2>
                 <p class="auth-sub">Sign in to access your inventory workspace</p>
@@ -44,10 +44,9 @@
                     <a href="#" id="show-register">Create New User</a>
                 </div>
                 <button type="submit" class="btn btn-primary btn-block">Sign In <i class="fa-solid fa-arrow-right"></i></button>
-                <div class="demo-hint">Demo Credentials: <b>admin</b> / <b>admin123</b></div>
+                <div class="demo-hint">Admin: <b>admin</b> / <b>admin123</b> &nbsp;|&nbsp; Staff (POS only): <b>sales</b> / <b>123</b></div>
             </form>
 
-            <!-- Register Form (frmnewuser) -->
             <form id="register-form" class="auth-form">
                 <h2>Register System User</h2>
                 <p class="auth-sub">Create a new operator or manager account</p>
@@ -91,15 +90,14 @@
         </div>
     </div>
 
-    <!-- MAIN APPLICATION SHELL (frmmain) -->
+    <!-- MAIN APPLICATION SHELL -->
     <div id="app-shell" class="app-container hidden">
-        <!-- Sidebar Navigation -->
         <aside class="sidebar">
             <div class="sidebar-header">
                 <div class="brand-icon sm"><i class="fa-solid fa-boxes-stacked"></i></div>
                 <div>
                     <h2>Nexus<span>ERP</span></h2>
-                    <span class="version-badge">API PRO v2.0</span>
+                    <span class="version-badge">ULTIMATE v3.0</span>
                 </div>
             </div>
 
@@ -114,29 +112,32 @@
 
                 <div class="nav-label">CATALOG & STOCK</div>
                 <a href="#" class="nav-item" data-view="products">
-                    <i class="fa-solid fa-box-open"></i> <span>Products & Barcodes</span>
+                    <i class="fa-solid fa-box-open"></i> <span>Products & CSV</span>
                 </a>
                 <a href="#" class="nav-item" data-view="categories">
                     <i class="fa-solid fa-tags"></i> <span>Categories</span>
                 </a>
 
-                <div class="nav-label">TRANSACTIONS</div>
+                <div class="nav-label">TRANSACTIONS & LEDGER</div>
                 <a href="#" class="nav-item" data-view="sales">
-                    <i class="fa-solid fa-cart-shopping"></i> <span>Sales & UPI POS</span>
+                    <i class="fa-solid fa-cart-shopping"></i> <span>Sales, UPI & WhatsApp</span>
+                </a>
+                <a href="#" class="nav-item" data-view="khata">
+                    <i class="fa-solid fa-book-open"></i> <span>Customer Khata & Returns</span>
                 </a>
                 <a href="#" class="nav-item" data-view="deliveries">
                     <i class="fa-solid fa-truck-fast"></i> <span>Delivery & PIN Lookup</span>
                 </a>
 
-                <div class="nav-label">PROCUREMENT & HR</div>
-                <a href="#" class="nav-item" data-view="suppliers">
+                <div class="nav-label">PROCUREMENT, HR & APIS</div>
+                <a href="#" class="nav-item admin-only" data-view="suppliers">
                     <i class="fa-solid fa-building"></i> <span>Suppliers</span>
                 </a>
-                <a href="#" class="nav-item" data-view="supplier-orders">
+                <a href="#" class="nav-item admin-only" data-view="supplier-orders">
                     <i class="fa-solid fa-file-invoice"></i> <span>Supplier Orders</span>
                 </a>
-                <a href="#" class="nav-item" data-view="employees">
-                    <i class="fa-solid fa-users-gear"></i> <span>Employees & Users</span>
+                <a href="#" class="nav-item admin-only" data-view="employees">
+                    <i class="fa-solid fa-users-gear"></i> <span>Employees & Salary</span>
                 </a>
                 <a href="#" class="nav-item" data-view="api-hub">
                     <i class="fa-solid fa-plug-circle-check"></i> <span>Connected Free APIs</span>
@@ -155,16 +156,17 @@
             </div>
         </aside>
 
-        <!-- Main Workspace -->
         <main class="main-content">
-            <!-- Top Header -->
             <header class="topbar">
                 <div class="topbar-left">
                     <button id="toggle-sidebar" class="btn-ghost"><i class="fa-solid fa-bars"></i></button>
                     <h1 id="page-title">Executive Dashboard</h1>
                 </div>
                 <div class="topbar-right">
-                    <!-- Live Currency Switcher (Frankfurter Free API) -->
+                    <button class="btn-ghost" id="theme-toggle-btn" title="Toggle Dark / Light Mode">
+                        <i class="fa-solid fa-moon" id="theme-icon"></i>
+                    </button>
+
                     <div class="currency-pill" title="Live Exchange Rate via Frankfurter API">
                         <i class="fa-solid fa-globe"></i>
                         <select id="currency-selector">
@@ -173,7 +175,7 @@
                             <option value="EUR">EUR (€)</option>
                             <option value="GBP">GBP (£)</option>
                         </select>
-                        <span id="fx-rate-badge" class="fx-tag">1 INR = 1.00</span>
+                        <span id="fx-rate-badge" class="fx-tag">Base INR</span>
                     </div>
 
                     <div class="quick-search-bar">
@@ -184,7 +186,10 @@
                         <i class="fa-solid fa-bell"></i>
                         <span class="badge-dot" id="alert-count">0</span>
                     </button>
-                    <button class="btn btn-outline btn-sm" id="export-backup-btn">
+                    <button class="btn btn-outline btn-sm" id="export-csv-btn" title="Download GST Sales CSV Report">
+                        <i class="fa-solid fa-file-csv"></i> GST CSV
+                    </button>
+                    <button class="btn btn-outline btn-sm" id="export-backup-btn" title="Download JSON Backup">
                         <i class="fa-solid fa-download"></i> Backup
                     </button>
                 </div>
@@ -201,28 +206,28 @@
                             <small class="trend up"><i class="fa-solid fa-arrow-trend-up"></i> Live Sales Total</small>
                         </div>
                     </div>
+                    <div class="kpi-card admin-only">
+                        <div class="kpi-icon green"><i class="fa-solid fa-sack-dollar"></i></div>
+                        <div class="kpi-data">
+                            <span>Est. Gross Profit</span>
+                            <h3 id="kpi-profit">₹0</h3>
+                            <small class="trend up">Based on cost vs selling price</small>
+                        </div>
+                    </div>
                     <div class="kpi-card">
                         <div class="kpi-icon purple"><i class="fa-solid fa-cubes"></i></div>
                         <div class="kpi-data">
-                            <span>Total Products</span>
-                            <h3 id="kpi-products">0</h3>
-                            <small id="kpi-stock-units">0 total units in warehouse</small>
+                            <span>Total Stock Units</span>
+                            <h3 id="kpi-stock-units">0</h3>
+                            <small id="kpi-products-count">0 active SKUs</small>
                         </div>
                     </div>
                     <div class="kpi-card">
-                        <div class="kpi-icon amber"><i class="fa-solid fa-triangle-exclamation"></i></div>
+                        <div class="kpi-icon amber"><i class="fa-solid fa-book"></i></div>
                         <div class="kpi-data">
-                            <span>Low Stock Alerts</span>
-                            <h3 id="kpi-low-stock">0</h3>
-                            <small class="trend down">Items below reorder threshold</small>
-                        </div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="kpi-icon green"><i class="fa-solid fa-truck"></i></div>
-                        <div class="kpi-data">
-                            <span>Active Deliveries</span>
-                            <h3 id="kpi-deliveries">0</h3>
-                            <small>Pending & In-Transit shipments</small>
+                            <span>Pending Khata (Credit)</span>
+                            <h3 id="kpi-khata">₹0</h3>
+                            <small class="trend down" id="kpi-low-stock-sub">0 low-stock alerts</small>
                         </div>
                     </div>
                 </div>
@@ -285,18 +290,18 @@
                 </div>
             </section>
 
-            <!-- VIEW 2: GLOBAL & VOICE SEARCH (frmsearch + Web Speech API) -->
+            <!-- VIEW 2: GLOBAL & VOICE SEARCH -->
             <section id="view-search" class="view-section">
                 <div class="panel">
                     <div class="panel-header">
                         <div>
                             <h3>Universal Smart Search & Voice Command</h3>
-                            <p class="subtext">Search across Products, SKUs, Suppliers, Invoices & Employees — or click the mic to speak</p>
+                            <p class="subtext">Search across Products, SKUs, Suppliers, Invoices & Employees — or use Voice Search</p>
                         </div>
                     </div>
                     <div class="search-hero">
                         <input type="text" id="global-search-input" placeholder="Type or speak: e.g. 'Dell', 'INV-1001', 'Mumbai', 'Mouse'...">
-                        <button type="button" id="voice-search-btn" class="btn btn-outline" title="Voice Search (Web Speech API)">
+                        <button type="button" id="voice-search-btn" class="btn btn-outline" title="Voice Search">
                             <i class="fa-solid fa-microphone"></i> Speak
                         </button>
                         <select id="global-search-filter">
@@ -311,19 +316,24 @@
                 </div>
             </section>
 
-            <!-- VIEW 3: PRODUCTS & BARCODES (frmproduct + frmproducts + JsBarcode + OpenFoodFacts Lookup) -->
+            <!-- VIEW 3: PRODUCTS, BARCODE SCANNER & BULK CSV -->
             <section id="view-products" class="view-section">
                 <div class="panel">
                     <div class="panel-header">
                         <div>
-                            <h3>Product Master, Barcodes & Stock</h3>
-                            <p class="subtext">Auto-generated EAN/Code128 barcodes + External Barcode Lookup API</p>
+                            <h3>Product Master, Barcodes & Bulk CSV</h3>
+                            <p class="subtext">Import bulk CSV products, scan barcodes with camera, or print Code128 labels</p>
                         </div>
                         <div class="header-actions">
                             <select id="filter-product-cat" class="form-control sm">
                                 <option value="all">All Categories</option>
                             </select>
-                            <button class="btn btn-primary" onclick="openProductModal()"><i class="fa-solid fa-plus"></i> Add New Product</button>
+                            <label class="btn btn-outline btn-sm" style="cursor:pointer;" title="Upload CSV: SKU,Name,Category,Supplier,Cost,Price,Stock,Reorder">
+                                <i class="fa-solid fa-file-upload"></i> Import CSV
+                                <input type="file" id="csv-import-input" accept=".csv" style="display:none;">
+                            </label>
+                            <button class="btn btn-outline btn-sm" onclick="openCameraScanner('product')"><i class="fa-solid fa-camera"></i> Scan SKU</button>
+                            <button class="btn btn-primary" onclick="openProductModal()"><i class="fa-solid fa-plus"></i> Add Product</button>
                         </div>
                     </div>
                     <div class="table-responsive">
@@ -334,7 +344,7 @@
                                     <th>Product Name</th>
                                     <th>Category</th>
                                     <th>Supplier</th>
-                                    <th>Cost</th>
+                                    <th class="admin-only">Cost</th>
                                     <th>Selling Price</th>
                                     <th>Stock</th>
                                     <th>Status</th>
@@ -347,7 +357,7 @@
                 </div>
             </section>
 
-            <!-- VIEW 4: CATEGORIES (frmcategory) -->
+            <!-- VIEW 4: CATEGORIES -->
             <section id="view-categories" class="view-section">
                 <div class="split-layout">
                     <div class="panel">
@@ -393,14 +403,18 @@
                 </div>
             </section>
 
-            <!-- VIEW 5: SALES & BILLING POS (frmpurchase + Dynamic UPI QR API) -->
+            <!-- VIEW 5: SALES, CAMERA SCANNER, UPI QR & WHATSAPP BILLING -->
             <section id="view-sales" class="view-section">
                 <div class="pos-layout">
-                    <!-- Left: Billing Terminal -->
                     <div class="panel">
                         <div class="panel-header">
-                            <h3><i class="fa-solid fa-cash-register"></i> New Sales Invoice (POS)</h3>
-                            <span class="tag" id="next-invoice-id">INV-1001</span>
+                            <h3><i class="fa-solid fa-cash-register"></i> Smart POS Billing Terminal</h3>
+                            <div style="display:flex; gap:8px; align-items:center;">
+                                <button type="button" class="btn btn-outline btn-sm" onclick="openCameraScanner('pos')">
+                                    <i class="fa-solid fa-camera"></i> Camera Scan
+                                </button>
+                                <span class="tag" id="next-invoice-id">INV-1001</span>
+                            </div>
                         </div>
                         <div class="pos-controls">
                             <div class="form-group">
@@ -408,8 +422,15 @@
                                 <input type="text" id="pos-customer" placeholder="Walk-in Customer / Company Name" value="Walk-in Customer">
                             </div>
                             <div class="form-group">
-                                <label>Customer Phone</label>
-                                <input type="text" id="pos-phone" placeholder="+91 98765 43210">
+                                <label>Customer WhatsApp / Phone</label>
+                                <input type="text" id="pos-phone" placeholder="919876543210">
+                            </div>
+                            <div class="form-group">
+                                <label>Payment Type</label>
+                                <select id="pos-payment-type">
+                                    <option value="Paid (UPI / Cash / Card)">Paid (UPI / Cash / Card)</option>
+                                    <option value="Credit / Khata (Udhaar)">Credit / Khata (Udhaar)</option>
+                                </select>
                             </div>
                             <div class="form-group">
                                 <label>Delivery Mode</label>
@@ -422,7 +443,7 @@
                                 <label>Delivery PIN Code (Auto-Fill API)</label>
                                 <input type="text" id="pos-pincode" maxlength="6" placeholder="e.g. 226010">
                             </div>
-                            <div class="form-group" id="pos-address-group" style="display:none; grid-column: span 2;">
+                            <div class="form-group" id="pos-address-group" style="display:none;">
                                 <label>Full Delivery Address *</label>
                                 <input type="text" id="pos-address" placeholder="House/Office No, Street, City, State">
                             </div>
@@ -452,7 +473,7 @@
                         <div class="pos-summary-grid">
                             <div class="qr-preview-box">
                                 <img id="pos-upi-qr" src="https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=upi://pay?pa=nexuserp@upi&pn=NexusERP&am=0" alt="Dynamic UPI QR">
-                                <small>Scan to Pay (Live UPI QR API)</small>
+                                <small>Scan to Pay (Live UPI QR)</small>
                             </div>
                             <div class="pos-summary">
                                 <div class="summary-row"><span>Subtotal:</span><strong id="pos-subtotal">₹0.00</strong></div>
@@ -469,10 +490,9 @@
                         </div>
                     </div>
 
-                    <!-- Right: Sales History -->
                     <div class="panel">
                         <div class="panel-header">
-                            <h3>Sales Ledger</h3>
+                            <h3>Sales Ledger & WhatsApp Share</h3>
                         </div>
                         <div class="table-responsive">
                             <table class="data-table">
@@ -482,7 +502,7 @@
                                         <th>Customer</th>
                                         <th>Total</th>
                                         <th>Date</th>
-                                        <th>Receipt</th>
+                                        <th>Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody id="sales-history-tbody"></tbody>
@@ -492,13 +512,81 @@
                 </div>
             </section>
 
-            <!-- VIEW 6: DELIVERY DETAILS (frmdeliverydetails + India Post PIN Code API) -->
+            <!-- VIEW 6: CUSTOMER KHATA & SALES RETURNS -->
+            <section id="view-khata" class="view-section">
+                <div class="pos-layout">
+                    <div class="panel">
+                        <div class="panel-header">
+                            <div>
+                                <h3>Customer Khata (Udhaar / Credit Ledger)</h3>
+                                <p class="subtext">Track unpaid credit invoices and settle customer payments</p>
+                            </div>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Invoice</th>
+                                        <th>Customer</th>
+                                        <th>Phone</th>
+                                        <th>Pending Due</th>
+                                        <th>Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="khata-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-header">
+                            <div>
+                                <h3>Sales Return & Stock Restock</h3>
+                                <p class="subtext">Process returned items and automatically add qty back to stock</p>
+                            </div>
+                        </div>
+                        <form id="return-form" class="stacked-form" style="margin-bottom:18px;">
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>Select Product Returned *</label>
+                                    <select id="ret-product" required></select>
+                                </div>
+                                <div class="form-group">
+                                    <label>Return Quantity *</label>
+                                    <input type="number" id="ret-qty" required min="1" value="1">
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label>Reason / Invoice Ref</label>
+                                <input type="text" id="ret-reason" placeholder="e.g. Damaged packaging / INV-1001">
+                            </div>
+                            <button type="submit" class="btn btn-primary"><i class="fa-solid fa-rotate-left"></i> Process Return & Restock</button>
+                        </form>
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Return ID</th>
+                                        <th>Product</th>
+                                        <th>Qty</th>
+                                        <th>Reason</th>
+                                        <th>Date</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="returns-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 7: DELIVERIES -->
             <section id="view-deliveries" class="view-section">
                 <div class="panel">
                     <div class="panel-header">
                         <div>
                             <h3>Delivery & Dispatch Management</h3>
-                            <p class="subtext">Includes live India Post PIN Code verification & courier tracking</p>
+                            <p class="subtext">Live India Post PIN Code verification & courier tracking</p>
                         </div>
                         <button class="btn btn-primary" onclick="openDeliveryModal()"><i class="fa-solid fa-truck"></i> Schedule Dispatch</button>
                     </div>
@@ -522,7 +610,7 @@
                 </div>
             </section>
 
-            <!-- VIEW 7: SUPPLIERS (frmsupplier + PIN Code API) -->
+            <!-- VIEW 8: SUPPLIERS -->
             <section id="view-suppliers" class="view-section">
                 <div class="panel">
                     <div class="panel-header">
@@ -551,7 +639,7 @@
                 </div>
             </section>
 
-            <!-- VIEW 8: SUPPLIER ORDERS (frmsupplierorder + frmsorderview) -->
+            <!-- VIEW 9: SUPPLIER ORDERS -->
             <section id="view-supplier-orders" class="view-section">
                 <div class="panel">
                     <div class="panel-header">
@@ -581,7 +669,7 @@
                 </div>
             </section>
 
-            <!-- VIEW 9: EMPLOYEES (frmemployee) -->
+            <!-- VIEW 10: EMPLOYEES -->
             <section id="view-employees" class="view-section">
                 <div class="panel">
                     <div class="panel-header">
@@ -611,7 +699,7 @@
                 </div>
             </section>
 
-            <!-- VIEW 10: CONNECTED FREE APIs HUB -->
+            <!-- VIEW 11: CONNECTED FREE APIs HUB -->
             <section id="view-api-hub" class="view-section">
                 <div class="panel">
                     <div class="panel-header">
@@ -637,7 +725,7 @@
                                 <i class="fa-solid fa-location-dot"></i>
                             </div>
                             <h4>2. India Post PIN Code API</h4>
-                            <p>Automatically detects & fills City, District, and State when entering any 6-digit Indian PIN code in Delivery or Supplier forms.</p>
+                            <p>Automatically detects & fills City, District, and State when entering any 6-digit Indian PIN code.</p>
                             <code>api.postalpincode.in/pincode/{PIN}</code>
                         </div>
                         <div class="api-card">
@@ -646,7 +734,7 @@
                                 <i class="fa-solid fa-qrcode"></i>
                             </div>
                             <h4>3. Dynamic UPI QR Code API</h4>
-                            <p>Generates real-time scannable UPI payment QR codes pre-filled with exact invoice amounts in POS and printed receipts.</p>
+                            <p>Generates real-time scannable UPI payment QR codes pre-filled with exact invoice amounts.</p>
                             <code>api.qrserver.com/v1/create-qr-code</code>
                         </div>
                         <div class="api-card">
@@ -655,7 +743,7 @@
                                 <i class="fa-solid fa-barcode"></i>
                             </div>
                             <h4>4. Open Product Barcode Lookup + JsBarcode</h4>
-                            <p>Fetches product names/brands by EAN/UPC barcode (try <code>8901058851298</code> or <code>737628064502</code>) and renders printable Code128 labels.</p>
+                            <p>Fetches product names/brands by EAN/UPC barcode and renders printable Code128 labels.</p>
                             <code>world.openfoodfacts.org/api/v0/product/</code>
                         </div>
                         <div class="api-card">
@@ -664,7 +752,7 @@
                                 <i class="fa-solid fa-calendar-day"></i>
                             </div>
                             <h4>5. Nager.Date Logistics Holiday API</h4>
-                            <p>Checks upcoming public holidays to warn dispatch operators about courier delays on the Executive Dashboard.</p>
+                            <p>Checks upcoming public holidays to warn dispatch operators about courier delays.</p>
                             <code>date.nager.at/api/v3/NextPublicHolidays</code>
                         </div>
                         <div class="api-card">
@@ -672,9 +760,9 @@
                                 <span class="badge badge-success" id="status-voice">Browser Native</span>
                                 <i class="fa-solid fa-microphone-lines"></i>
                             </div>
-                            <h4>6. Web Speech Voice Recognition API</h4>
-                            <p>Hands-free voice search inside the Global Search tab for fast warehouse lookups.</p>
-                            <code>window.SpeechRecognition</code>
+                            <h4>6. Web Speech & Camera Barcode APIs</h4>
+                            <p>Hands-free voice search + live camera barcode scanner (Html5-QRCode) for POS & products.</p>
+                            <code>SpeechRecognition + Html5Qrcode</code>
                         </div>
                     </div>
                 </div>
@@ -682,8 +770,22 @@
         </main>
     </div>
 
-    <!-- MODALS -->
-    <!-- Product Modal with Barcode Lookup API -->
+    <!-- CAMERA BARCODE SCANNER MODAL -->
+    <div id="scanner-modal" class="modal">
+        <div class="modal-content" style="max-width:460px;">
+            <div class="modal-header">
+                <h3>Camera Barcode / QR Scanner</h3>
+                <button class="close-modal" onclick="closeCameraScanner()">&times;</button>
+            </div>
+            <div id="qr-reader" style="width:100%; border-radius:10px; overflow:hidden;"></div>
+            <p class="subtext" style="margin-top:10px; text-align:center;">Point camera at a product barcode or SKU label to scan automatically.</p>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-ghost" onclick="closeCameraScanner()">Stop Camera</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Product Modal -->
     <div id="product-modal" class="modal">
         <div class="modal-content">
             <div class="modal-header">
@@ -764,7 +866,7 @@
         </div>
     </div>
 
-    <!-- Supplier Modal with India Post PIN Lookup -->
+    <!-- Supplier Modal -->
     <div id="supplier-modal" class="modal">
         <div class="modal-content">
             <div class="modal-header">
@@ -849,7 +951,7 @@
         </div>
     </div>
 
-    <!-- Delivery Modal with PIN Code API -->
+    <!-- Delivery Modal -->
     <div id="delivery-modal" class="modal">
         <div class="modal-content">
             <div class="modal-header">
@@ -944,7 +1046,7 @@
         </div>
     </div>
 
-    <!-- Printable Invoice Modal with Dynamic UPI QR -->
+    <!-- Printable Invoice Modal -->
     <div id="invoice-modal" class="modal">
         <div class="modal-content invoice-box" id="printable-invoice">
             <div class="modal-header no-print">
@@ -953,7 +1055,8 @@
             </div>
             <div id="invoice-body"></div>
             <div class="modal-footer no-print">
-                <button class="btn btn-outline" onclick="window.print()"><i class="fa-solid fa-print"></i> Print / Save PDF</button>
+                <button class="btn btn-success" id="modal-wa-btn"><i class="fa-brands fa-whatsapp"></i> Share WhatsApp</button>
+                <button class="btn btn-outline" onclick="window.print()"><i class="fa-solid fa-print"></i> Print / PDF</button>
                 <button class="btn btn-primary" onclick="closeModal('invoice-modal')">Done</button>
             </div>
         </div>
