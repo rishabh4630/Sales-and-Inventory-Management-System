@@ -16,15 +16,20 @@ A desktop **Sales and Inventory Management System** built with **VB.NET (Windows
   - Supplier orders
   - Purchase entry
   - Delivery details
-- **Main dashboard** — menu-driven navigation (`MASTER` and `ORDERS` menus)
+- **Main dashboard** — menu-driven navigation (`MASTER` and `ORDERS` menus) with live
+  totals: products, categories, low-stock count and stock value
+- **Analytics** — stock quantity / value charts by category, stock value in INR, USD,
+  EUR and GBP (free exchange-rate API, no key)
+- **Tools** — refresh dashboard, low-stock alert, export products to CSV, product QR
+  code, logout, live weather + USD/INR rate on the dashboard
 
 ## Tech stack
 
 | Layer | Technology |
 |---|---|
 | Language | VB.NET |
-| UI | Windows Forms (.NET Framework 3.5) |
-| IDE | Visual Studio 2008 (solution opens in newer Visual Studio too) |
+| UI | Windows Forms (.NET Framework 4.8) |
+| IDE | Visual Studio 2019 / 2022 (solution opens in newer Visual Studio too) |
 | Database | SQL Server Express — database `INVENTORY` (8 tables) |
 
 ### Database tables
@@ -35,7 +40,7 @@ A desktop **Sales and Inventory Management System** built with **VB.NET (Windows
 ## Requirements
 
 - Windows (the app is Windows-only — WinForms)
-- Visual Studio 2008 or newer
+- Visual Studio 2019 or newer
 - SQL Server Express (any recent version) with a database named `INVENTORY`
 
 ## Setup
@@ -74,13 +79,15 @@ from `App.config`.)
 ## Project structure
 
 ```
-Sales and inventory.sln              Solution file (Visual Studio 2008)
+Sales and inventory.sln              Solution file
 Sales and inventory/                 VB.NET WinForms project
 ├── App.config                       Connection string (edit Data Source here)
 ├── general.vb                       Shared connection + globals
+├── Theme.vb                         Premium theme (applies to every form)
 ├── frmlogin.vb                      Login screen
 ├── frmnewuser.vb                    New user registration
 ├── frmmain.vb                       Main menu / dashboard
+├── frmanalytics.vb                  Analytics charts + currency values
 ├── frmcategory.vb                   Category master
 ├── frmproduct.vb / frmproducts.vb   Product master / product list
 ├── frmsupplier.vb                   Supplier master
@@ -99,11 +106,30 @@ Sales and inventory/                 VB.NET WinForms project
 
 Compared with the original project archive:
 
+- **Premium Edition restyle** — one `Theme.vb` module restyles every form
+  (Segoe UI font, indigo/navy palette, flat buttons, modern data grids, dark
+  menu bar). New login screen with split layout, Enter key signs in, loading
+  bar, thought of the day (free ZenQuotes API, no key).
+- **Dashboard on the main window** — total products, categories, low-stock
+  count, stock value; status bar with signed-in user and live clock; LOGOUT
+  menu item; closing the main window exits the app properly.
+- **Analytics + tools** — `ANALYTICS` menu (stock charts by category, stock
+  value in INR/USD/EUR/GBP via the free open.er-api.com rates); `TOOLS` menu
+  (refresh dashboard, low-stock alert, export products to CSV, product QR
+  code via api.qrserver.com, about). Live weather (Open-Meteo, no key) and
+  USD/INR rate on the dashboard header. All online features fail silently
+  when offline.
+- **Startup form is the login screen** (the original opened straight on the
+  products form).
+- **Product update fixed** — the original update query had a syntax error
+  (double comma) and updated every product in the category; it now updates
+  only the selected product, with the combined quantity and the selling price.
 - **No hardcoded machine name** — the SQL Server connection string moved from
   `general.vb` (it pointed at the author's PC) into `App.config`, so anyone can
   run it by changing one line.
 - **SQL injection fixed on login & registration** — `frmlogin.vb` and
-  `frmnewuser.vb` now use parameterized queries (`@username`, `@password`).
+  `frmnewuser.vb` now use parameterized queries; duplicate usernames are
+  blocked and the password-confirm check is enforced.
 - **Cleaned for GitHub** — build outputs (`bin/`, `obj/`), Visual Studio user
   options (`.suo`), duplicate backups and live database files (`.mdf`, `.ldf`)
   removed; a `.gitignore` added. The database ships as the portable
@@ -116,8 +142,10 @@ Compared with the original project archive:
   but hash them (e.g. bcrypt) before using this for anything real.
 - The other forms still build some SQL by string concatenation; only the
   login/registration paths were parameterized in this cleanup.
-- Windows-only (WinForms, .NET Framework 3.5). It does not run on Linux/macOS
+- Windows-only (WinForms, .NET Framework 4.8). It does not run on Linux/macOS
   as-is.
+- The desktop code has not been compile-verified on this machine (no .NET
+  here) — build once in Visual Studio and fix any error line it reports.
 
 ## Web version — runs on Mac and Windows
 
