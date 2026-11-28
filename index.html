@@ -291,9 +291,8 @@ async function doAuth() {
       const cred = await auth.signInWithEmailAndPassword(email, pass);
       await cred.user.reload();
       if (!cred.user.emailVerified) {
-        showMsg('Your email is not verified yet. Check your inbox for the verification link, then sign in again.', 'err');
+        showMsg('Your email is not verified yet. Check your inbox for the verification link, or tap Resend below.', 'err');
         document.getElementById('resendBtn').style.display = 'block';
-        await auth.signOut();
       }
     }
   } catch (e) {
