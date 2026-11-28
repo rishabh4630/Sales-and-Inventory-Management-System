@@ -133,7 +133,7 @@ python app.py        # Windows: run_windows.bat, Mac/Linux: ./run_mac_linux.sh
 # open http://127.0.0.1:5000 — sign in with Firebase (create account → verify email → sign in)
 ```
 
-Live hosted version: see `cross_platform_web/README.md` for the Render link.
+Live hosted version: https://sales-inventory-tcvc.onrender.com — sign in with Firebase (email verification enforced).
 Demo data is seeded automatically on first run. The hosted version uses an
 ephemeral SQLite database on Render's free tier, so demo data resets when the
 service restarts.
