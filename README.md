@@ -162,7 +162,7 @@ python app.py        # Windows: run_windows.bat, Mac/Linux: ./run_mac_linux.sh
 ```
 
 Live hosted version: https://sales-inventory-tcvc.onrender.com — sign in with Firebase (email verification enforced).
-Static demo (NexusERP Pro v2.0 API edition — live currency, PIN-code lookup, UPI QR, barcode lookup, holidays, voice search): https://rishabh4630.github.io/Sales-and-Inventory-Management-System/ — demo login admin / admin123 (data is stored only in your browser).
+Static demo (NexusERP Pro v3.0 Ultimate — Khata & returns, CSV import + GST export, camera barcode scanner, WhatsApp invoice share, role permissions, live currency, PIN-code lookup, UPI QR, barcode lookup, holidays, voice search): https://rishabh4630.github.io/Sales-and-Inventory-Management-System/ — demo logins admin / admin123 (Administrator) and sales / 123 (Staff); data is stored only in your browser.
 Demo data is seeded automatically on first run. The hosted version uses an
 ephemeral SQLite database on Render's free tier, so demo data resets when the
 service restarts.
