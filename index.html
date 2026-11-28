@@ -1,548 +1,965 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Sales and Inventory Management System — Live Demo</title>
-<style>
-* { box-sizing: border-box; margin: 0; padding: 0; }
-body { font-family: "Segoe UI", Arial, sans-serif; background: #eef2f7; color: #1f2a37; }
-a { color: #2563eb; }
-/* ---------- Login ---------- */
-#loginView { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; background: linear-gradient(135deg, #16233f, #2563eb); }
-.login-card { background: #fff; width: 100%; max-width: 420px; border-radius: 12px; padding: 32px 28px; box-shadow: 0 12px 40px rgba(0,0,0,.3); }
-.login-card h1 { font-size: 22px; color: #16233f; text-align: center; }
-.login-card p.sub { text-align: center; color: #6b7280; font-size: 13px; margin: 6px 0 20px; }
-.tabs { display: flex; margin-bottom: 18px; border-bottom: 2px solid #e5e7eb; }
-.tabs button { flex: 1; padding: 10px; border: none; background: none; font-size: 15px; font-weight: 600; color: #6b7280; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -2px; }
-.tabs button.active { color: #2563eb; border-bottom-color: #2563eb; }
-.field { margin-bottom: 14px; }
-.field label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 5px; }
-.field input, .field select { width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 15px; }
-.field input:focus, .field select:focus { outline: 2px solid #2563eb; border-color: #2563eb; }
-.btn { display: inline-block; padding: 10px 18px; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; }
-.btn-primary { background: #2563eb; color: #fff; width: 100%; }
-.btn-primary:hover { background: #1d4ed8; }
-.btn-ghost { background: #e5e7eb; color: #1f2a37; }
-.btn-danger { background: #dc2626; color: #fff; }
-.btn-small { padding: 6px 10px; font-size: 13px; }
-.msg { padding: 10px 12px; border-radius: 8px; font-size: 14px; margin-bottom: 14px; display: none; }
-.msg.err { display: block; background: #fee2e2; color: #991b1b; }
-.msg.ok { display: block; background: #dcfce7; color: #166534; }
-.msg.info { display: block; background: #dbeafe; color: #1e40af; }
-.demo-note { margin-top: 16px; font-size: 12px; color: #6b7280; text-align: center; line-height: 1.5; }
-/* ---------- App shell ---------- */
-#appView { display: none; min-height: 100vh; }
-.topbar { background: #16233f; color: #fff; padding: 0 20px; height: 56px; display: flex; align-items: center; gap: 16px; position: sticky; top: 0; z-index: 10; }
-.topbar .logo { font-size: 18px; font-weight: 700; }
-.topbar .logo span { color: #60a5fa; }
-.topbar .spacer { flex: 1; }
-.topbar .user { font-size: 13px; color: #cbd5e1; }
-.topbar .btn { padding: 7px 14px; font-size: 13px; }
-.layout { display: flex; }
-.sidebar { width: 220px; background: #1e293b; color: #e2e8f0; min-height: calc(100vh - 56px); padding: 14px 0; position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto; }
-.sidebar h3 { font-size: 11px; letter-spacing: 1px; color: #94a3b8; padding: 14px 18px 6px; }
-.sidebar button { display: block; width: 100%; text-align: left; padding: 10px 18px; background: none; border: none; color: #e2e8f0; font-size: 14px; cursor: pointer; border-left: 3px solid transparent; }
-.sidebar button:hover { background: #334155; }
-.sidebar button.active { background: #0f172a; border-left-color: #60a5fa; color: #fff; }
-.main { flex: 1; padding: 24px; min-width: 0; }
-.main h2 { font-size: 22px; margin-bottom: 4px; }
-.main .hint { color: #6b7280; font-size: 13px; margin-bottom: 18px; }
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 20px; }
-.card { background: #fff; border-radius: 10px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
-.card .num { font-size: 28px; font-weight: 700; color: #16233f; }
-.card .lbl { font-size: 13px; color: #6b7280; margin-top: 2px; }
-.panel { background: #fff; border-radius: 10px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-bottom: 20px; }
-.panel h3 { font-size: 16px; margin-bottom: 12px; }
-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid #e5e7eb; }
-th { background: #f8fafc; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: #6b7280; }
-tr:hover td { background: #f8fafc; }
-.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-.badge-green { background: #dcfce7; color: #166534; }
-.badge-red { background: #fee2e2; color: #991b1b; }
-.badge-amber { background: #fef3c7; color: #92400e; }
-.badge-blue { background: #dbeafe; color: #1e40af; }
-.toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
-.toolbar input, .toolbar select { padding: 9px 12px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; }
-.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
-.view { display: none; }
-.view.active { display: block; }
-.low { color: #dc2626; font-weight: 700; }
-.footer-note { font-size: 12px; color: #6b7280; text-align: center; margin-top: 24px; }
-@media (max-width: 760px) { .sidebar { width: 160px; } .main { padding: 14px; } .topbar .user { display: none; } }
-</style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NexusERP Pro v2 | API-Powered Sales & Inventory Suite</title>
+    <link rel="stylesheet" href="assets/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 </head>
 <body>
 
-<!-- ============ LOGIN ============ -->
-<div id="loginView">
-  <div class="login-card">
-    <h1>Sales and Inventory</h1>
-    <p class="sub">Management System &middot; Live Demo &middot; Firebase Login</p>
-    <div class="tabs">
-      <button id="tabSignin" class="active" onclick="switchTab('signin')">Sign In</button>
-      <button id="tabSignup" onclick="switchTab('signup')">Create Account</button>
+    <!-- LOGIN OVERLAY (frmlogin + frmnewuser) -->
+    <div id="auth-screen" class="auth-wrapper">
+        <div class="auth-card">
+            <div class="auth-brand">
+                <div class="brand-icon"><i class="fa-solid fa-boxes-stacked"></i></div>
+                <h1>Nexus<span>ERP</span></h1>
+                <p>Enterprise Sales & Inventory Management (API Edition)</p>
+            </div>
+
+            <!-- Login Form -->
+            <form id="login-form" class="auth-form active">
+                <h2>Welcome Back</h2>
+                <p class="auth-sub">Sign in to access your inventory workspace</p>
+                <div class="input-group">
+                    <label>Username</label>
+                    <div class="input-icon">
+                        <i class="fa-solid fa-user"></i>
+                        <input type="text" id="login-user" value="admin" required placeholder="Enter username">
+                    </div>
+                </div>
+                <div class="input-group">
+                    <label>Password</label>
+                    <div class="input-icon">
+                        <i class="fa-solid fa-lock"></i>
+                        <input type="password" id="login-pass" value="admin123" required placeholder="Enter password">
+                    </div>
+                </div>
+                <div class="auth-meta">
+                    <label class="checkbox-wrap"><input type="checkbox" checked> Remember session</label>
+                    <a href="#" id="show-register">Create New User</a>
+                </div>
+                <button type="submit" class="btn btn-primary btn-block">Sign In <i class="fa-solid fa-arrow-right"></i></button>
+                <div class="demo-hint">Demo Credentials: <b>admin</b> / <b>admin123</b></div>
+            </form>
+
+            <!-- Register Form (frmnewuser) -->
+            <form id="register-form" class="auth-form">
+                <h2>Register System User</h2>
+                <p class="auth-sub">Create a new operator or manager account</p>
+                <div class="input-group">
+                    <label>Full Name</label>
+                    <div class="input-icon">
+                        <i class="fa-solid fa-id-card"></i>
+                        <input type="text" id="reg-name" required placeholder="e.g. Rahul Sharma">
+                    </div>
+                </div>
+                <div class="input-group">
+                    <label>Username</label>
+                    <div class="input-icon">
+                        <i class="fa-solid fa-user"></i>
+                        <input type="text" id="reg-user" required placeholder="Choose username">
+                    </div>
+                </div>
+                <div class="input-group">
+                    <label>Role</label>
+                    <div class="input-icon">
+                        <i class="fa-solid fa-shield-halved"></i>
+                        <select id="reg-role">
+                            <option value="Administrator">Administrator</option>
+                            <option value="Inventory Manager">Inventory Manager</option>
+                            <option value="Sales Executive">Sales Executive</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="input-group">
+                    <label>Password</label>
+                    <div class="input-icon">
+                        <i class="fa-solid fa-lock"></i>
+                        <input type="password" id="reg-pass" required placeholder="Create password">
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-primary btn-block">Create Account</button>
+                <div class="auth-footer-link">
+                    Already registered? <a href="#" id="show-login">Back to Login</a>
+                </div>
+            </form>
+        </div>
     </div>
-    <div id="authMsg" class="msg"></div>
-    <div class="field"><label>Email</label><input id="email" type="email" placeholder="you@example.com" autocomplete="email"></div>
-    <div class="field"><label>Password</label><input id="password" type="password" placeholder="Minimum 6 characters" autocomplete="current-password"></div>
-    <div class="field" id="confirmField" style="display:none"><label>Confirm Password</label><input id="confirmPassword" type="password" placeholder="Repeat password" autocomplete="new-password"></div>
-    <button class="btn btn-primary" id="authBtn" onclick="doAuth()">Sign In</button>
-    <button class="btn btn-ghost" id="resendBtn" style="display:none;width:100%;margin-top:10px" onclick="resendVerification()">Resend verification email</button>
-    <p class="demo-note">Real Firebase Authentication (project: My Projects Auth).<br>
-    New account? Create one, verify your email from the inbox, then sign in.<br>
-    Inventory data shown after login is demo data stored only in your browser.</p>
-  </div>
-</div>
 
-<!-- ============ APP ============ -->
-<div id="appView">
-  <div class="topbar">
-    <div class="logo">Sales <span>&amp;</span> Inventory</div>
-    <div class="spacer"></div>
-    <div class="user" id="userEmail"></div>
-    <button class="btn btn-ghost" onclick="doSignOut()">Sign Out</button>
-  </div>
-  <div class="layout">
-    <div class="sidebar">
-      <button class="active" onclick="show('dashboard', this)">Dashboard</button>
-      <h3>MASTER</h3>
-      <button onclick="show('categories', this)">Category Details</button>
-      <button onclick="show('products', this)">Product Details</button>
-      <button onclick="show('suppliers', this)">Supplier Details</button>
-      <button onclick="show('employees', this)">Employee Details</button>
-      <button onclick="show('search', this)">Search</button>
-      <h3>ORDERS</h3>
-      <button onclick="show('customerOrders', this)">Customer Orders</button>
-      <button onclick="show('supplierOrders', this)">Supplier Order</button>
-      <button onclick="show('purchase', this)">Purchase</button>
-      <button onclick="show('delivery', this)">Delivery Details</button>
+    <!-- MAIN APPLICATION SHELL (frmmain) -->
+    <div id="app-shell" class="app-container hidden">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <div class="brand-icon sm"><i class="fa-solid fa-boxes-stacked"></i></div>
+                <div>
+                    <h2>Nexus<span>ERP</span></h2>
+                    <span class="version-badge">API PRO v2.0</span>
+                </div>
+            </div>
+
+            <nav class="sidebar-nav">
+                <div class="nav-label">OVERVIEW</div>
+                <a href="#" class="nav-item active" data-view="dashboard">
+                    <i class="fa-solid fa-chart-pie"></i> <span>Dashboard</span>
+                </a>
+                <a href="#" class="nav-item" data-view="search">
+                    <i class="fa-solid fa-magnifying-glass"></i> <span>Global & Voice Search</span>
+                </a>
+
+                <div class="nav-label">CATALOG & STOCK</div>
+                <a href="#" class="nav-item" data-view="products">
+                    <i class="fa-solid fa-box-open"></i> <span>Products & Barcodes</span>
+                </a>
+                <a href="#" class="nav-item" data-view="categories">
+                    <i class="fa-solid fa-tags"></i> <span>Categories</span>
+                </a>
+
+                <div class="nav-label">TRANSACTIONS</div>
+                <a href="#" class="nav-item" data-view="sales">
+                    <i class="fa-solid fa-cart-shopping"></i> <span>Sales & UPI POS</span>
+                </a>
+                <a href="#" class="nav-item" data-view="deliveries">
+                    <i class="fa-solid fa-truck-fast"></i> <span>Delivery & PIN Lookup</span>
+                </a>
+
+                <div class="nav-label">PROCUREMENT & HR</div>
+                <a href="#" class="nav-item" data-view="suppliers">
+                    <i class="fa-solid fa-building"></i> <span>Suppliers</span>
+                </a>
+                <a href="#" class="nav-item" data-view="supplier-orders">
+                    <i class="fa-solid fa-file-invoice"></i> <span>Supplier Orders</span>
+                </a>
+                <a href="#" class="nav-item" data-view="employees">
+                    <i class="fa-solid fa-users-gear"></i> <span>Employees & Users</span>
+                </a>
+                <a href="#" class="nav-item" data-view="api-hub">
+                    <i class="fa-solid fa-plug-circle-check"></i> <span>Connected Free APIs</span>
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="user-pill">
+                    <div class="avatar" id="current-user-avatar">A</div>
+                    <div class="user-info">
+                        <strong id="current-user-name">Admin User</strong>
+                        <small id="current-user-role">Administrator</small>
+                    </div>
+                </div>
+                <button id="logout-btn" class="btn-icon-logout" title="Logout"><i class="fa-solid fa-right-from-bracket"></i></button>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <main class="main-content">
+            <!-- Top Header -->
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button id="toggle-sidebar" class="btn-ghost"><i class="fa-solid fa-bars"></i></button>
+                    <h1 id="page-title">Executive Dashboard</h1>
+                </div>
+                <div class="topbar-right">
+                    <!-- Live Currency Switcher (Frankfurter Free API) -->
+                    <div class="currency-pill" title="Live Exchange Rate via Frankfurter API">
+                        <i class="fa-solid fa-globe"></i>
+                        <select id="currency-selector">
+                            <option value="INR">INR (₹)</option>
+                            <option value="USD">USD ($)</option>
+                            <option value="EUR">EUR (€)</option>
+                            <option value="GBP">GBP (£)</option>
+                        </select>
+                        <span id="fx-rate-badge" class="fx-tag">1 INR = 1.00</span>
+                    </div>
+
+                    <div class="quick-search-bar">
+                        <i class="fa-solid fa-search"></i>
+                        <input type="text" id="topbar-search" placeholder="Search SKU, product, invoice...">
+                    </div>
+                    <button class="btn-ghost notification-btn" id="low-stock-alert-btn" title="Low Stock Alerts">
+                        <i class="fa-solid fa-bell"></i>
+                        <span class="badge-dot" id="alert-count">0</span>
+                    </button>
+                    <button class="btn btn-outline btn-sm" id="export-backup-btn">
+                        <i class="fa-solid fa-download"></i> Backup
+                    </button>
+                </div>
+            </header>
+
+            <!-- VIEW 1: DASHBOARD -->
+            <section id="view-dashboard" class="view-section active">
+                <div class="kpi-grid">
+                    <div class="kpi-card">
+                        <div class="kpi-icon blue"><i class="fa-solid fa-indian-rupee-sign"></i></div>
+                        <div class="kpi-data">
+                            <span>Total Revenue</span>
+                            <h3 id="kpi-revenue">₹0</h3>
+                            <small class="trend up"><i class="fa-solid fa-arrow-trend-up"></i> Live Sales Total</small>
+                        </div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-icon purple"><i class="fa-solid fa-cubes"></i></div>
+                        <div class="kpi-data">
+                            <span>Total Products</span>
+                            <h3 id="kpi-products">0</h3>
+                            <small id="kpi-stock-units">0 total units in warehouse</small>
+                        </div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-icon amber"><i class="fa-solid fa-triangle-exclamation"></i></div>
+                        <div class="kpi-data">
+                            <span>Low Stock Alerts</span>
+                            <h3 id="kpi-low-stock">0</h3>
+                            <small class="trend down">Items below reorder threshold</small>
+                        </div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-icon green"><i class="fa-solid fa-truck"></i></div>
+                        <div class="kpi-data">
+                            <span>Active Deliveries</span>
+                            <h3 id="kpi-deliveries">0</h3>
+                            <small>Pending & In-Transit shipments</small>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="charts-grid">
+                    <div class="panel">
+                        <div class="panel-header">
+                            <h3>Sales & Purchase Overview</h3>
+                            <span class="tag">Monthly Analytics</span>
+                        </div>
+                        <div class="chart-container">
+                            <canvas id="salesChart"></canvas>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-header">
+                            <h3>Stock Distribution by Category</h3>
+                            <span class="tag">Live Inventory</span>
+                        </div>
+                        <div class="chart-container">
+                            <canvas id="categoryChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="dashboard-bottom-grid">
+                    <div class="panel">
+                        <div class="panel-header">
+                            <h3>Recent Sales Invoices</h3>
+                            <button class="btn btn-sm btn-primary" onclick="switchView('sales')">+ New Sale</button>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Invoice ID</th>
+                                        <th>Customer</th>
+                                        <th>Items</th>
+                                        <th>Total</th>
+                                        <th>Date</th>
+                                        <th>Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="recent-sales-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-header">
+                            <h3>Critical Stock & Dispatch Advisory</h3>
+                            <span class="tag" id="holiday-status-tag">Checking Logistics...</span>
+                        </div>
+                        <div id="holiday-banner" class="api-notice-box">
+                            <i class="fa-solid fa-calendar-check"></i>
+                            <span id="holiday-banner-text">Loading upcoming public holidays via Nager.Date API...</span>
+                        </div>
+                        <div id="low-stock-list" class="watchlist"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 2: GLOBAL & VOICE SEARCH (frmsearch + Web Speech API) -->
+            <section id="view-search" class="view-section">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h3>Universal Smart Search & Voice Command</h3>
+                            <p class="subtext">Search across Products, SKUs, Suppliers, Invoices & Employees — or click the mic to speak</p>
+                        </div>
+                    </div>
+                    <div class="search-hero">
+                        <input type="text" id="global-search-input" placeholder="Type or speak: e.g. 'Dell', 'INV-1001', 'Mumbai', 'Mouse'...">
+                        <button type="button" id="voice-search-btn" class="btn btn-outline" title="Voice Search (Web Speech API)">
+                            <i class="fa-solid fa-microphone"></i> Speak
+                        </button>
+                        <select id="global-search-filter">
+                            <option value="all">All Modules</option>
+                            <option value="products">Products</option>
+                            <option value="suppliers">Suppliers</option>
+                            <option value="sales">Sales Invoices</option>
+                            <option value="employees">Employees</option>
+                        </select>
+                    </div>
+                    <div id="global-search-results" class="search-results-grid"></div>
+                </div>
+            </section>
+
+            <!-- VIEW 3: PRODUCTS & BARCODES (frmproduct + frmproducts + JsBarcode + OpenFoodFacts Lookup) -->
+            <section id="view-products" class="view-section">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h3>Product Master, Barcodes & Stock</h3>
+                            <p class="subtext">Auto-generated EAN/Code128 barcodes + External Barcode Lookup API</p>
+                        </div>
+                        <div class="header-actions">
+                            <select id="filter-product-cat" class="form-control sm">
+                                <option value="all">All Categories</option>
+                            </select>
+                            <button class="btn btn-primary" onclick="openProductModal()"><i class="fa-solid fa-plus"></i> Add New Product</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>SKU / Barcode</th>
+                                    <th>Product Name</th>
+                                    <th>Category</th>
+                                    <th>Supplier</th>
+                                    <th>Cost</th>
+                                    <th>Selling Price</th>
+                                    <th>Stock</th>
+                                    <th>Status</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="products-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 4: CATEGORIES (frmcategory) -->
+            <section id="view-categories" class="view-section">
+                <div class="split-layout">
+                    <div class="panel">
+                        <div class="panel-header">
+                            <h3 id="cat-form-title">Add Category</h3>
+                        </div>
+                        <form id="category-form" class="stacked-form">
+                            <input type="hidden" id="cat-id">
+                            <div class="form-group">
+                                <label>Category Name *</label>
+                                <input type="text" id="cat-name" required placeholder="e.g. Electronics & Accessories">
+                            </div>
+                            <div class="form-group">
+                                <label>Description</label>
+                                <textarea id="cat-desc" rows="3" placeholder="Brief description of items in this category"></textarea>
+                            </div>
+                            <div class="form-actions">
+                                <button type="submit" class="btn btn-primary">Save Category</button>
+                                <button type="button" class="btn btn-ghost" onclick="resetCategoryForm()">Clear</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-header">
+                            <h3>Product Categories</h3>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Category Name</th>
+                                        <th>Description</th>
+                                        <th>Products</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="categories-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 5: SALES & BILLING POS (frmpurchase + Dynamic UPI QR API) -->
+            <section id="view-sales" class="view-section">
+                <div class="pos-layout">
+                    <!-- Left: Billing Terminal -->
+                    <div class="panel">
+                        <div class="panel-header">
+                            <h3><i class="fa-solid fa-cash-register"></i> New Sales Invoice (POS)</h3>
+                            <span class="tag" id="next-invoice-id">INV-1001</span>
+                        </div>
+                        <div class="pos-controls">
+                            <div class="form-group">
+                                <label>Customer Name *</label>
+                                <input type="text" id="pos-customer" placeholder="Walk-in Customer / Company Name" value="Walk-in Customer">
+                            </div>
+                            <div class="form-group">
+                                <label>Customer Phone</label>
+                                <input type="text" id="pos-phone" placeholder="+91 98765 43210">
+                            </div>
+                            <div class="form-group">
+                                <label>Delivery Mode</label>
+                                <select id="pos-delivery-mode">
+                                    <option value="Counter Pickup">Counter Pickup (Instant)</option>
+                                    <option value="Home/Office Delivery">Home/Office Delivery</option>
+                                </select>
+                            </div>
+                            <div class="form-group" id="pos-pincode-group" style="display:none;">
+                                <label>Delivery PIN Code (Auto-Fill API)</label>
+                                <input type="text" id="pos-pincode" maxlength="6" placeholder="e.g. 226010">
+                            </div>
+                            <div class="form-group" id="pos-address-group" style="display:none; grid-column: span 2;">
+                                <label>Full Delivery Address *</label>
+                                <input type="text" id="pos-address" placeholder="House/Office No, Street, City, State">
+                            </div>
+                        </div>
+
+                        <div class="pos-add-bar">
+                            <select id="pos-product-select"></select>
+                            <input type="number" id="pos-qty" value="1" min="1" placeholder="Qty">
+                            <button type="button" class="btn btn-primary" onclick="addToCart()"><i class="fa-solid fa-plus"></i> Add</button>
+                        </div>
+
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Product</th>
+                                        <th>Unit Price</th>
+                                        <th>Qty</th>
+                                        <th>Subtotal</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="pos-cart-tbody"></tbody>
+                            </table>
+                        </div>
+
+                        <div class="pos-summary-grid">
+                            <div class="qr-preview-box">
+                                <img id="pos-upi-qr" src="https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=upi://pay?pa=nexuserp@upi&pn=NexusERP&am=0" alt="Dynamic UPI QR">
+                                <small>Scan to Pay (Live UPI QR API)</small>
+                            </div>
+                            <div class="pos-summary">
+                                <div class="summary-row"><span>Subtotal:</span><strong id="pos-subtotal">₹0.00</strong></div>
+                                <div class="summary-row"><span>GST (18%):</span><strong id="pos-tax">₹0.00</strong></div>
+                                <div class="summary-row">
+                                    <span>Discount (₹):</span>
+                                    <input type="number" id="pos-discount" value="0" min="0" class="discount-input" onchange="renderCart()">
+                                </div>
+                                <div class="summary-row grand-total"><span>Grand Total:</span><strong id="pos-total">₹0.00</strong></div>
+                                <button class="btn btn-success btn-block btn-lg" onclick="completeSale()">
+                                    <i class="fa-solid fa-check-circle"></i> Complete Sale & Invoice
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right: Sales History -->
+                    <div class="panel">
+                        <div class="panel-header">
+                            <h3>Sales Ledger</h3>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Invoice</th>
+                                        <th>Customer</th>
+                                        <th>Total</th>
+                                        <th>Date</th>
+                                        <th>Receipt</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="sales-history-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 6: DELIVERY DETAILS (frmdeliverydetails + India Post PIN Code API) -->
+            <section id="view-deliveries" class="view-section">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h3>Delivery & Dispatch Management</h3>
+                            <p class="subtext">Includes live India Post PIN Code verification & courier tracking</p>
+                        </div>
+                        <button class="btn btn-primary" onclick="openDeliveryModal()"><i class="fa-solid fa-truck"></i> Schedule Dispatch</button>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Tracking ID</th>
+                                    <th>Invoice Ref</th>
+                                    <th>Customer</th>
+                                    <th>Destination Address</th>
+                                    <th>Assigned Driver / Courier</th>
+                                    <th>Dispatch Date</th>
+                                    <th>Status</th>
+                                    <th>Update Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="deliveries-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 7: SUPPLIERS (frmsupplier + PIN Code API) -->
+            <section id="view-suppliers" class="view-section">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h3>Supplier Directory</h3>
+                            <p class="subtext">Manage vendor contacts, GST numbers, and auto-verified PIN locations</p>
+                        </div>
+                        <button class="btn btn-primary" onclick="openSupplierModal()"><i class="fa-solid fa-plus"></i> Add Supplier</button>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Supplier ID</th>
+                                    <th>Company Name</th>
+                                    <th>Contact Person</th>
+                                    <th>Phone & Email</th>
+                                    <th>City / State</th>
+                                    <th>GSTIN</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="suppliers-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 8: SUPPLIER ORDERS (frmsupplierorder + frmsorderview) -->
+            <section id="view-supplier-orders" class="view-section">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h3>Purchase Orders (Stock Replenishment)</h3>
+                            <p class="subtext">Create POs to suppliers and automatically increment inventory upon receipt</p>
+                        </div>
+                        <button class="btn btn-primary" onclick="openPOModal()"><i class="fa-solid fa-file-circle-plus"></i> Create Purchase Order</button>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>PO Number</th>
+                                    <th>Supplier</th>
+                                    <th>Product</th>
+                                    <th>Order Qty</th>
+                                    <th>Total Cost</th>
+                                    <th>Order Date</th>
+                                    <th>Status</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="po-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 9: EMPLOYEES (frmemployee) -->
+            <section id="view-employees" class="view-section">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h3>Employee & Staff Management</h3>
+                            <p class="subtext">Manage staff profiles, designations, salaries, and system roles</p>
+                        </div>
+                        <button class="btn btn-primary" onclick="openEmployeeModal()"><i class="fa-solid fa-user-plus"></i> Add Employee</button>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Emp ID</th>
+                                    <th>Full Name</th>
+                                    <th>Designation</th>
+                                    <th>Department</th>
+                                    <th>Phone</th>
+                                    <th>Salary</th>
+                                    <th>Status</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="employees-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 10: CONNECTED FREE APIs HUB -->
+            <section id="view-api-hub" class="view-section">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h3>Active Zero-Cost API Integrations</h3>
+                            <p class="subtext">All APIs below run live without requiring paid keys or credit cards</p>
+                        </div>
+                        <button class="btn btn-outline btn-sm" onclick="testAllApis()"><i class="fa-solid fa-rotate"></i> Ping All APIs</button>
+                    </div>
+                    <div class="api-cards-grid">
+                        <div class="api-card">
+                            <div class="api-card-top">
+                                <span class="badge badge-success" id="status-fx">Connected</span>
+                                <i class="fa-solid fa-coins"></i>
+                            </div>
+                            <h4>1. Frankfurter Live FX API</h4>
+                            <p>Real-time currency conversion (INR to USD, EUR, GBP) across all dashboards, invoices, and product catalogs.</p>
+                            <code>api.frankfurter.app/latest?from=INR</code>
+                        </div>
+                        <div class="api-card">
+                            <div class="api-card-top">
+                                <span class="badge badge-success" id="status-pincode">Connected</span>
+                                <i class="fa-solid fa-location-dot"></i>
+                            </div>
+                            <h4>2. India Post PIN Code API</h4>
+                            <p>Automatically detects & fills City, District, and State when entering any 6-digit Indian PIN code in Delivery or Supplier forms.</p>
+                            <code>api.postalpincode.in/pincode/{PIN}</code>
+                        </div>
+                        <div class="api-card">
+                            <div class="api-card-top">
+                                <span class="badge badge-success" id="status-qr">Connected</span>
+                                <i class="fa-solid fa-qrcode"></i>
+                            </div>
+                            <h4>3. Dynamic UPI QR Code API</h4>
+                            <p>Generates real-time scannable UPI payment QR codes pre-filled with exact invoice amounts in POS and printed receipts.</p>
+                            <code>api.qrserver.com/v1/create-qr-code</code>
+                        </div>
+                        <div class="api-card">
+                            <div class="api-card-top">
+                                <span class="badge badge-success" id="status-barcode">Connected</span>
+                                <i class="fa-solid fa-barcode"></i>
+                            </div>
+                            <h4>4. Open Product Barcode Lookup + JsBarcode</h4>
+                            <p>Fetches product names/brands by EAN/UPC barcode (try <code>8901058851298</code> or <code>737628064502</code>) and renders printable Code128 labels.</p>
+                            <code>world.openfoodfacts.org/api/v0/product/</code>
+                        </div>
+                        <div class="api-card">
+                            <div class="api-card-top">
+                                <span class="badge badge-success" id="status-holiday">Connected</span>
+                                <i class="fa-solid fa-calendar-day"></i>
+                            </div>
+                            <h4>5. Nager.Date Logistics Holiday API</h4>
+                            <p>Checks upcoming public holidays to warn dispatch operators about courier delays on the Executive Dashboard.</p>
+                            <code>date.nager.at/api/v3/NextPublicHolidays</code>
+                        </div>
+                        <div class="api-card">
+                            <div class="api-card-top">
+                                <span class="badge badge-success" id="status-voice">Browser Native</span>
+                                <i class="fa-solid fa-microphone-lines"></i>
+                            </div>
+                            <h4>6. Web Speech Voice Recognition API</h4>
+                            <p>Hands-free voice search inside the Global Search tab for fast warehouse lookups.</p>
+                            <code>window.SpeechRecognition</code>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
     </div>
-    <div class="main">
-      <!-- Dashboard -->
-      <div class="view active" id="view-dashboard">
-        <h2>Dashboard</h2>
-        <p class="hint">Overview of your shop — stock, orders and low-stock alerts.</p>
-        <div class="cards">
-          <div class="card"><div class="num" id="statProducts">0</div><div class="lbl">Total Products</div></div>
-          <div class="card"><div class="num" id="statCategories">0</div><div class="lbl">Categories</div></div>
-          <div class="card"><div class="num" id="statSuppliers">0</div><div class="lbl">Suppliers</div></div>
-          <div class="card"><div class="num" id="statLow">0</div><div class="lbl">Low Stock Items (&lt; 10)</div></div>
+
+    <!-- MODALS -->
+    <!-- Product Modal with Barcode Lookup API -->
+    <div id="product-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="prod-modal-title">Add New Product</h3>
+                <button class="close-modal" onclick="closeModal('product-modal')">&times;</button>
+            </div>
+            <form id="product-form" class="modal-form">
+                <input type="hidden" id="prod-id">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>SKU / EAN Barcode *</label>
+                        <div style="display:flex; gap:6px;">
+                            <input type="text" id="prod-sku" required placeholder="SKU-101 or EAN">
+                            <button type="button" class="btn btn-outline btn-sm" onclick="lookupBarcodeAPI()" title="Fetch Product Details from Barcode API">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i> Lookup
+                            </button>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Product Name *</label>
+                        <input type="text" id="prod-name" required placeholder="Wireless Mechanical Keyboard">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Category *</label>
+                        <select id="prod-category" required></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Primary Supplier *</label>
+                        <select id="prod-supplier" required></select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Cost Price (₹) *</label>
+                        <input type="number" id="prod-cost" required min="1" step="0.01">
+                    </div>
+                    <div class="form-group">
+                        <label>Selling Price (₹) *</label>
+                        <input type="number" id="prod-price" required min="1" step="0.01">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Initial Stock Qty *</label>
+                        <input type="number" id="prod-stock" required min="0">
+                    </div>
+                    <div class="form-group">
+                        <label>Reorder Alert Level *</label>
+                        <input type="number" id="prod-reorder" required min="1" value="10">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-ghost" onclick="closeModal('product-modal')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save Product</button>
+                </div>
+            </form>
         </div>
-        <div class="panel"><h3>Low Stock Alerts</h3><div id="lowStockList"></div></div>
-        <div class="panel"><h3>Recent Customer Orders</h3><div id="recentOrders"></div></div>
-      </div>
-      <!-- Categories -->
-      <div class="view" id="view-categories">
-        <h2>Category Details</h2>
-        <p class="hint">All product categories.</p>
-        <div class="panel">
-          <div class="toolbar">
-            <input id="newCatName" placeholder="New category name, e.g. Footwear">
-            <button class="btn btn-primary btn-small" style="width:auto" onclick="addCategory()">Add Category</button>
-          </div>
-          <div id="categoryTable"></div>
-        </div>
-      </div>
-      <!-- Products -->
-      <div class="view" id="view-products">
-        <h2>Product Details</h2>
-        <p class="hint">Products, price and stock. Add a product or update stock from Purchase.</p>
-        <div class="panel">
-          <div class="toolbar">
-            <input id="productSearch" placeholder="Search products..." oninput="renderProducts()">
-            <select id="productFilter" onchange="renderProducts()"><option value="">All categories</option></select>
-          </div>
-          <div id="productTable"></div>
-        </div>
-        <div class="panel"><h3>Add Product</h3>
-          <div class="form-grid">
-            <div class="field"><label>Product Name</label><input id="npName" placeholder="e.g. Ceiling Fan"></div>
-            <div class="field"><label>Category</label><select id="npCategory"></select></div>
-            <div class="field"><label>Price (&#8377;)</label><input id="npPrice" type="number" min="1" placeholder="499"></div>
-            <div class="field"><label>Opening Stock</label><input id="npStock" type="number" min="0" placeholder="20"></div>
-            <div class="field"><label>Supplier</label><select id="npSupplier"></select></div>
-            <div class="field"><label>Unit</label><select id="npUnit"><option>Piece</option><option>Kg</option><option>Litre</option><option>Packet</option><option>Box</option></select></div>
-          </div>
-          <button class="btn btn-primary" style="width:auto" onclick="addProduct()">Add Product</button>
-        </div>
-      </div>
-      <!-- Suppliers -->
-      <div class="view" id="view-suppliers">
-        <h2>Supplier Details</h2>
-        <p class="hint">Suppliers who deliver stock to the shop.</p>
-        <div class="panel">
-          <div class="toolbar">
-            <input id="nsName" placeholder="Supplier name">
-            <input id="nsPhone" placeholder="Phone">
-            <input id="nsCity" placeholder="City">
-            <button class="btn btn-primary btn-small" style="width:auto" onclick="addSupplier()">Add Supplier</button>
-          </div>
-          <div id="supplierTable"></div>
-        </div>
-      </div>
-      <!-- Employees -->
-      <div class="view" id="view-employees">
-        <h2>Employee Details</h2>
-        <p class="hint">Staff working at the shop.</p>
-        <div class="panel"><div id="employeeTable"></div></div>
-      </div>
-      <!-- Search -->
-      <div class="view" id="view-search">
-        <h2>Search</h2>
-        <p class="hint">Search products, orders and suppliers together.</p>
-        <div class="panel">
-          <div class="toolbar"><input id="globalSearch" placeholder="Type to search..." style="flex:1" oninput="renderSearch()"></div>
-          <div id="searchResults"><p style="color:#6b7280">Type something to search the inventory.</p></div>
-        </div>
-      </div>
-      <!-- Customer orders -->
-      <div class="view" id="view-customerOrders">
-        <h2>Customer Orders</h2>
-        <p class="hint">Sales orders — creating one reduces stock automatically.</p>
-        <div class="panel"><h3>New Customer Order</h3>
-          <div class="form-grid">
-            <div class="field"><label>Customer Name</label><input id="coCustomer" placeholder="e.g. Rahul Verma"></div>
-            <div class="field"><label>Product</label><select id="coProduct"></select></div>
-            <div class="field"><label>Quantity</label><input id="coQty" type="number" min="1" value="1"></div>
-          </div>
-          <button class="btn btn-primary" style="width:auto" onclick="addCustomerOrder()">Place Order</button>
-        </div>
-        <div class="panel"><div id="customerOrderTable"></div></div>
-      </div>
-      <!-- Supplier orders -->
-      <div class="view" id="view-supplierOrders">
-        <h2>Supplier Order</h2>
-        <p class="hint">Orders placed with suppliers to restock.</p>
-        <div class="panel"><div id="supplierOrderTable"></div></div>
-      </div>
-      <!-- Purchase -->
-      <div class="view" id="view-purchase">
-        <h2>Purchase</h2>
-        <p class="hint">Record a purchase — stock increases and a supplier order is added.</p>
-        <div class="panel">
-          <div class="form-grid">
-            <div class="field"><label>Product</label><select id="puProduct"></select></div>
-            <div class="field"><label>Supplier</label><select id="puSupplier"></select></div>
-            <div class="field"><label>Quantity</label><input id="puQty" type="number" min="1" value="10"></div>
-          </div>
-          <button class="btn btn-primary" style="width:auto" onclick="addPurchase()">Record Purchase</button>
-        </div>
-        <div class="panel"><h3>Purchase History</h3><div id="purchaseHistory"></div></div>
-      </div>
-      <!-- Delivery -->
-      <div class="view" id="view-delivery">
-        <h2>Delivery Details</h2>
-        <p class="hint">Deliveries against customer orders.</p>
-        <div class="panel"><div id="deliveryTable"></div></div>
-      </div>
-      <p class="footer-note">Demo version of the Sales and Inventory Management System (VB.NET + SQL Server) &middot; Login by Firebase Auth &middot; Demo data is stored only in your browser.</p>
     </div>
-  </div>
-</div>
 
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script>
-// ---------- Firebase (project: My Projects Auth — same as Airline / Ticket / Live Meeting) ----------
-const firebaseConfig = {
-  apiKey: "AIzaSyC5PkQGR-_oY1JSJvOiZ6jgpnOf3sZ89bs",
-  authDomain: "my-projects-auth-54e87.firebaseapp.com",
-  projectId: "my-projects-auth-54e87",
-  storageBucket: "my-projects-auth-54e87.firebasestorage.app",
-  messagingSenderId: "941615862637",
-  appId: "1:941615862637:web:601d93cfb097796190c064"
-};
-firebase.initializeApp(firebaseConfig);
-const auth = firebase.auth();
+    <!-- Barcode Print Label Modal -->
+    <div id="barcode-modal" class="modal">
+        <div class="modal-content" style="max-width:400px; text-align:center;">
+            <div class="modal-header no-print">
+                <h3>Printable Product Barcode</h3>
+                <button class="close-modal" onclick="closeModal('barcode-modal')">&times;</button>
+            </div>
+            <div id="barcode-label-area" style="padding:16px; border:1px dashed #cbd5e1; border-radius:10px;">
+                <h4 id="bc-prod-name" style="margin-bottom:4px;">Product Name</h4>
+                <p id="bc-prod-price" style="font-weight:700; color:#4f46e5; margin-bottom:8px;">₹0</p>
+                <svg id="barcode-svg"></svg>
+            </div>
+            <div class="modal-footer no-print">
+                <button class="btn btn-outline" onclick="window.print()"><i class="fa-solid fa-print"></i> Print Sticker</button>
+                <button class="btn btn-primary" onclick="closeModal('barcode-modal')">Close</button>
+            </div>
+        </div>
+    </div>
 
-// ---------- Auth ----------
-let mode = 'signin';
-function showMsg(text, kind) {
-  const el = document.getElementById('authMsg');
-  el.textContent = text;
-  el.className = 'msg ' + (kind || 'info');
-}
-function switchTab(m) {
-  mode = m;
-  document.getElementById('tabSignin').classList.toggle('active', m === 'signin');
-  document.getElementById('tabSignup').classList.toggle('active', m === 'signup');
-  document.getElementById('confirmField').style.display = m === 'signup' ? 'block' : 'none';
-  document.getElementById('authBtn').textContent = m === 'signup' ? 'Create Account' : 'Sign In';
-  document.getElementById('resendBtn').style.display = 'none';
-  showMsg('', '');
-}
-async function doAuth() {
-  const email = document.getElementById('email').value.trim();
-  const pass = document.getElementById('password').value;
-  const btn = document.getElementById('authBtn');
-  if (!email || pass.length < 6) { showMsg('Enter a valid email and a password of at least 6 characters.', 'err'); return; }
-  btn.disabled = true; btn.textContent = 'Please wait...';
-  try {
-    if (mode === 'signup') {
-      const cp = document.getElementById('confirmPassword').value;
-      if (pass !== cp) { showMsg('Passwords do not match.', 'err'); return; }
-      const cred = await auth.createUserWithEmailAndPassword(email, pass);
-      await cred.user.sendEmailVerification();
-      showMsg('Account created. A verification link has been sent to ' + email + '. Verify it, then sign in.', 'ok');
-      document.getElementById('resendBtn').style.display = 'block';
-    } else {
-      const cred = await auth.signInWithEmailAndPassword(email, pass);
-      await cred.user.reload();
-      if (!cred.user.emailVerified) {
-        showMsg('Your email is not verified yet. Check your inbox for the verification link, or tap Resend below.', 'err');
-        document.getElementById('resendBtn').style.display = 'block';
-      }
-    }
-  } catch (e) {
-    let m = e.message || 'Something went wrong.';
-    if (e.code === 'auth/email-already-in-use') m = 'This email already has an account — sign in instead.';
-    if (e.code === 'auth/user-not-found' || e.code === 'auth/wrong-password' || e.code === 'auth/invalid-credential') m = 'Wrong email or password. Try again, or create an account.';
-    if (e.code === 'auth/invalid-email') m = 'That email address does not look valid.';
-    if (e.code === 'auth/unauthorized-domain') m = 'This domain is not authorized for Firebase login yet — the site owner needs to add it in Firebase Console → Authentication → Settings → Authorized domains.';
-    showMsg(m, 'err');
-  } finally {
-    btn.disabled = false;
-    btn.textContent = mode === 'signup' ? 'Create Account' : 'Sign In';
-  }
-}
-async function resendVerification() {
-  const u = auth.currentUser;
-  if (u) { await u.sendEmailVerification(); showMsg('Verification email sent again to ' + u.email + '.', 'ok'); }
-  else showMsg('Sign in first, then resend the verification email.', 'info');
-}
-function doSignOut() { auth.signOut(); }
-auth.onAuthStateChanged(async (user) => {
-  if (user) { try { await user.reload(); } catch (e) {} }
-  const verified = user && user.emailVerified;
-  document.getElementById('loginView').style.display = verified ? 'none' : 'flex';
-  document.getElementById('appView').style.display = verified ? 'block' : 'none';
-  if (verified) {
-    document.getElementById('userEmail').textContent = user.email;
-    renderAll();
-  }
-});
+    <!-- Supplier Modal with India Post PIN Lookup -->
+    <div id="supplier-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="sup-modal-title">Add Supplier</h3>
+                <button class="close-modal" onclick="closeModal('supplier-modal')">&times;</button>
+            </div>
+            <form id="supplier-form" class="modal-form">
+                <input type="hidden" id="sup-id">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Company Name *</label>
+                        <input type="text" id="sup-company" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Contact Person *</label>
+                        <input type="text" id="sup-contact" required>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Phone *</label>
+                        <input type="text" id="sup-phone" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Email</label>
+                        <input type="email" id="sup-email">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>PIN Code (Auto-fills City)</label>
+                        <input type="text" id="sup-pincode" maxlength="6" placeholder="e.g. 400001">
+                    </div>
+                    <div class="form-group">
+                        <label>City / State *</label>
+                        <input type="text" id="sup-city" required>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>GSTIN</label>
+                    <input type="text" id="sup-gst" placeholder="27AABCT1234F1Z5">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-ghost" onclick="closeModal('supplier-modal')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save Supplier</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
-// ---------- Demo data (in-browser only) ----------
-let categories = ['Electronics', 'Groceries', 'Stationery', 'Clothing'];
-let products = [
-  { id: 'P001', name: 'LED Bulb 9W', cat: 'Electronics', price: 120, stock: 45, unit: 'Piece', supplier: 'Gupta Electronics' },
-  { id: 'P002', name: 'Mobile Charger', cat: 'Electronics', price: 299, stock: 32, unit: 'Piece', supplier: 'Gupta Electronics' },
-  { id: 'P003', name: 'Ceiling Fan', cat: 'Electronics', price: 1499, stock: 8, unit: 'Piece', supplier: 'Gupta Electronics' },
-  { id: 'P004', name: 'Basmati Rice 1kg', cat: 'Groceries', price: 65, stock: 120, unit: 'Kg', supplier: 'Sharma Traders' },
-  { id: 'P005', name: 'Sugar 1kg', cat: 'Groceries', price: 45, stock: 80, unit: 'Kg', supplier: 'Sharma Traders' },
-  { id: 'P006', name: 'Notebook 200pg', cat: 'Stationery', price: 40, stock: 200, unit: 'Piece', supplier: 'Verma General Store' },
-  { id: 'P007', name: 'Ball Pen (Pack of 10)', cat: 'Stationery', price: 50, stock: 500, unit: 'Packet', supplier: 'Verma General Store' },
-  { id: 'P008', name: 'Cotton T-Shirt', cat: 'Clothing', price: 399, stock: 25, unit: 'Piece', supplier: 'Khan Garments' },
-  { id: 'P009', name: 'School Bag', cat: 'Clothing', price: 599, stock: 6, unit: 'Piece', supplier: 'Khan Garments' },
-  { id: 'P010', name: 'Mustard Oil 1L', cat: 'Groceries', price: 180, stock: 15, unit: 'Litre', supplier: 'Sharma Traders' }
-];
-let suppliers = [
-  { name: 'Gupta Electronics', phone: '98765 43210', city: 'Lucknow' },
-  { name: 'Sharma Traders', phone: '98765 12345', city: 'Kanpur' },
-  { name: 'Verma General Store', phone: '98123 45678', city: 'Lucknow' },
-  { name: 'Khan Garments', phone: '97987 65432', city: 'Delhi' }
-];
-let employees = [
-  { name: 'Amit Kumar', role: 'Salesman', phone: '98711 22334' },
-  { name: 'Priya Sharma', role: 'Cashier', phone: '98711 55667' },
-  { name: 'Rohit Singh', role: 'Store Keeper', phone: '98111 77889' }
-];
-let customerOrders = [
-  { id: 'SO-101', customer: 'Rahul Verma', product: 'LED Bulb 9W', qty: 4, total: 480, date: '28 Nov 2026', status: 'Delivered' },
-  { id: 'SO-102', customer: 'Neha Gupta', product: 'Cotton T-Shirt', qty: 2, total: 798, date: '28 Nov 2026', status: 'Delivered' },
-  { id: 'SO-103', customer: 'Arjun Yadav', product: 'Ceiling Fan', qty: 1, total: 1499, date: '27 Nov 2026', status: 'Packed' }
-];
-let supplierOrders = [
-  { id: 'PO-201', supplier: 'Gupta Electronics', product: 'LED Bulb 9W', qty: 50, date: '26 Nov 2026', status: 'Received' },
-  { id: 'PO-202', supplier: 'Sharma Traders', product: 'Basmati Rice 1kg', qty: 100, date: '25 Nov 2026', status: 'Received' },
-  { id: 'PO-203', supplier: 'Khan Garments', product: 'School Bag', qty: 20, date: '28 Nov 2026', status: 'Pending' }
-];
-let deliveries = [
-  { id: 'D-301', order: 'SO-101', customer: 'Rahul Verma', address: 'Aliganj, Lucknow', date: '28 Nov 2026', status: 'Delivered' },
-  { id: 'D-302', order: 'SO-102', customer: 'Neha Gupta', address: 'Hazratganj, Lucknow', date: '28 Nov 2026', status: 'Delivered' },
-  { id: 'D-303', order: 'SO-103', customer: 'Arjun Yadav', address: 'Jankipuram, Lucknow', date: '29 Nov 2026', status: 'Out for delivery' }
-];
-let purchases = [
-  { product: 'LED Bulb 9W', supplier: 'Gupta Electronics', qty: 50, date: '26 Nov 2026' },
-  { product: 'Basmati Rice 1kg', supplier: 'Sharma Traders', qty: 100, date: '25 Nov 2026' }
-];
-let nextP = 11, nextSO = 104, nextPO = 204, nextD = 304;
-const today = '29 Nov 2026';
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const rs = (n) => '₹' + Number(n).toLocaleString('en-IN');
+    <!-- Purchase Order Modal -->
+    <div id="po-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Create Supplier Purchase Order</h3>
+                <button class="close-modal" onclick="closeModal('po-modal')">&times;</button>
+            </div>
+            <form id="po-form" class="modal-form">
+                <div class="form-group">
+                    <label>Select Supplier *</label>
+                    <select id="po-supplier" required></select>
+                </div>
+                <div class="form-group">
+                    <label>Select Product *</label>
+                    <select id="po-product" required></select>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Order Quantity *</label>
+                        <input type="number" id="po-qty" required min="1" value="25">
+                    </div>
+                    <div class="form-group">
+                        <label>Expected Delivery Date *</label>
+                        <input type="date" id="po-date" required>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-ghost" onclick="closeModal('po-modal')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Issue Purchase Order</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
-// ---------- Navigation ----------
-function show(view, btn) {
-  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-  document.getElementById('view-' + view).classList.add('active');
-  document.querySelectorAll('.sidebar button').forEach(b => b.classList.remove('active'));
-  if (btn) btn.classList.add('active');
-  renderAll();
-}
-function renderAll() {
-  renderDashboard(); renderProducts(); renderCategories(); renderSuppliers();
-  renderEmployees(); renderCustomerOrders(); renderSupplierOrders(); renderPurchase(); renderDeliveries();
-  fillSelects();
-}
-function fillSelects() {
-  const catOpts = categories.map(c => '<option>' + esc(c) + '</option>').join('');
-  const supOpts = suppliers.map(s => '<option>' + esc(s.name) + '</option>').join('');
-  const prodOpts = products.map(p => '<option value="' + p.id + '">' + esc(p.name) + ' (' + esc(p.cat) + ') — stock ' + p.stock + '</option>').join('');
-  document.getElementById('npCategory').innerHTML = catOpts;
-  document.getElementById('npSupplier').innerHTML = supOpts;
-  const pf = document.getElementById('productFilter');
-  const cur = pf.value;
-  pf.innerHTML = '<option value="">All categories</option>' + catOpts;
-  pf.value = cur;
-  document.getElementById('coProduct').innerHTML = prodOpts;
-  document.getElementById('puProduct').innerHTML = prodOpts;
-  document.getElementById('puSupplier').innerHTML = supOpts;
-}
+    <!-- Delivery Modal with PIN Code API -->
+    <div id="delivery-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Schedule Dispatch</h3>
+                <button class="close-modal" onclick="closeModal('delivery-modal')">&times;</button>
+            </div>
+            <form id="delivery-form" class="modal-form">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Invoice Reference *</label>
+                        <input type="text" id="del-invoice" required placeholder="e.g. INV-1002">
+                    </div>
+                    <div class="form-group">
+                        <label>Customer Name *</label>
+                        <input type="text" id="del-customer" required>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>PIN Code (Auto-fills Area)</label>
+                        <input type="text" id="del-pincode" maxlength="6" placeholder="e.g. 226001">
+                    </div>
+                    <div class="form-group">
+                        <label>Assigned Courier / Driver *</label>
+                        <input type="text" id="del-driver" required placeholder="e.g. BlueDart / Vikram">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Destination Address *</label>
+                    <input type="text" id="del-address" required placeholder="Street, Area, City, State">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-ghost" onclick="closeModal('delivery-modal')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Create Dispatch</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
-// ---------- Dashboard ----------
-function renderDashboard() {
-  const low = products.filter(p => p.stock < 10);
-  document.getElementById('statProducts').textContent = products.length;
-  document.getElementById('statCategories').textContent = categories.length;
-  document.getElementById('statSuppliers').textContent = suppliers.length;
-  document.getElementById('statLow').textContent = low.length;
-  document.getElementById('lowStockList').innerHTML = low.length
-    ? '<table><tr><th>Product</th><th>Category</th><th>Stock</th><th>Supplier</th></tr>' + low.map(p =>
-      '<tr><td>' + esc(p.name) + '</td><td>' + esc(p.cat) + '</td><td class="low">' + p.stock + '</td><td>' + esc(p.supplier) + '</td></tr>').join('') + '</table>'
-    : '<p style="color:#6b7280">No low-stock items. All good.</p>';
-  const recent = customerOrders.slice(-5).reverse();
-  document.getElementById('recentOrders').innerHTML = '<table><tr><th>Order</th><th>Customer</th><th>Product</th><th>Qty</th><th>Total</th><th>Status</th></tr>' + recent.map(o =>
-    '<tr><td>' + o.id + '</td><td>' + esc(o.customer) + '</td><td>' + esc(o.product) + '</td><td>' + o.qty + '</td><td>' + rs(o.total) + '</td><td>' + statusBadge(o.status) + '</td></tr>').join('') + '</table>';
-}
-function statusBadge(s) {
-  if (s === 'Delivered' || s === 'Received') return '<span class="badge badge-green">' + s + '</span>';
-  if (s === 'Pending') return '<span class="badge badge-amber">' + s + '</span>';
-  return '<span class="badge badge-blue">' + s + '</span>';
-}
+    <!-- Employee Modal -->
+    <div id="employee-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="emp-modal-title">Add Employee</h3>
+                <button class="close-modal" onclick="closeModal('employee-modal')">&times;</button>
+            </div>
+            <form id="employee-form" class="modal-form">
+                <input type="hidden" id="emp-id">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Full Name *</label>
+                        <input type="text" id="emp-name" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Designation *</label>
+                        <input type="text" id="emp-role" required placeholder="Warehouse Supervisor">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Department *</label>
+                        <select id="emp-dept">
+                            <option value="Inventory & Warehouse">Inventory & Warehouse</option>
+                            <option value="Sales & Billing">Sales & Billing</option>
+                            <option value="Logistics & Delivery">Logistics & Delivery</option>
+                            <option value="Administration">Administration</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Phone *</label>
+                        <input type="text" id="emp-phone" required>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Monthly Salary (₹) *</label>
+                        <input type="number" id="emp-salary" required min="1000">
+                    </div>
+                    <div class="form-group">
+                        <label>Status</label>
+                        <select id="emp-status">
+                            <option value="Active">Active</option>
+                            <option value="On Leave">On Leave</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-ghost" onclick="closeModal('employee-modal')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save Employee</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
-// ---------- Categories / Products / Suppliers / Employees ----------
-function renderCategories() {
-  document.getElementById('categoryTable').innerHTML = '<table><tr><th>#</th><th>Category</th><th>Products</th><th></th></tr>' + categories.map((c, i) =>
-    '<tr><td>' + (i + 1) + '</td><td>' + esc(c) + '</td><td>' + products.filter(p => p.cat === c).length + '</td><td><button class="btn btn-danger btn-small" onclick="deleteCategory(' + i + ')">Delete</button></td></tr>').join('') + '</table>';
-}
-function addCategory() {
-  const name = document.getElementById('newCatName').value.trim();
-  if (!name) return;
-  if (categories.includes(name)) { alert('Category already exists.'); return; }
-  categories.push(name);
-  document.getElementById('newCatName').value = '';
-  renderAll();
-}
-function deleteCategory(i) {
-  const c = categories[i];
-  if (products.some(p => p.cat === c)) { alert('Cannot delete — products exist in this category.'); return; }
-  if (!confirm('Delete category "' + c + '"?')) return;
-  categories.splice(i, 1);
-  renderAll();
-}
-function renderProducts() {
-  const q = (document.getElementById('productSearch').value || '').toLowerCase();
-  const f = document.getElementById('productFilter').value;
-  const list = products.filter(p => (!f || p.cat === f) && (!q || p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)));
-  document.getElementById('productTable').innerHTML = list.length
-    ? '<table><tr><th>Code</th><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Unit</th><th>Supplier</th><th></th></tr>' + list.map(p =>
-      '<tr><td>' + p.id + '</td><td>' + esc(p.name) + '</td><td>' + esc(p.cat) + '</td><td>' + rs(p.price) + '</td><td class="' + (p.stock < 10 ? 'low' : '') + '">' + p.stock + '</td><td>' + esc(p.unit) + '</td><td>' + esc(p.supplier) + '</td><td><button class="btn btn-danger btn-small" onclick="deleteProduct(\'' + p.id + '\')">Delete</button></td></tr>').join('') + '</table>'
-    : '<p style="color:#6b7280">No products match.</p>';
-}
-function addProduct() {
-  const name = document.getElementById('npName').value.trim();
-  const price = Number(document.getElementById('npPrice').value);
-  const stock = Number(document.getElementById('npStock').value);
-  if (!name || !(price > 0) || isNaN(stock) || stock < 0) { alert('Fill product name, a valid price and stock.'); return; }
-  products.push({ id: 'P' + String(nextP++).padStart(3, '0'), name, cat: document.getElementById('npCategory').value, price, stock, unit: document.getElementById('npUnit').value, supplier: document.getElementById('npSupplier').value });
-  document.getElementById('npName').value = ''; document.getElementById('npPrice').value = ''; document.getElementById('npStock').value = '';
-  renderAll();
-}
-function deleteProduct(id) {
-  if (!confirm('Delete this product?')) return;
-  products = products.filter(p => p.id !== id);
-  renderAll();
-}
-function renderSuppliers() {
-  document.getElementById('supplierTable').innerHTML = '<table><tr><th>Supplier</th><th>Phone</th><th>City</th><th>Products Supplied</th></tr>' + suppliers.map(s =>
-    '<tr><td>' + esc(s.name) + '</td><td>' + esc(s.phone) + '</td><td>' + esc(s.city) + '</td><td>' + products.filter(p => p.supplier === s.name).length + '</td></tr>').join('') + '</table>';
-}
-function addSupplier() {
-  const name = document.getElementById('nsName').value.trim();
-  const phone = document.getElementById('nsPhone').value.trim();
-  const city = document.getElementById('nsCity').value.trim();
-  if (!name) { alert('Enter supplier name.'); return; }
-  suppliers.push({ name, phone: phone || '-', city: city || '-' });
-  document.getElementById('nsName').value = ''; document.getElementById('nsPhone').value = ''; document.getElementById('nsCity').value = '';
-  renderAll();
-}
-function renderEmployees() {
-  document.getElementById('employeeTable').innerHTML = '<table><tr><th>Name</th><th>Role</th><th>Phone</th></tr>' + employees.map(e =>
-    '<tr><td>' + esc(e.name) + '</td><td>' + esc(e.role) + '</td><td>' + esc(e.phone) + '</td></tr>').join('') + '</table>';
-}
+    <!-- Printable Invoice Modal with Dynamic UPI QR -->
+    <div id="invoice-modal" class="modal">
+        <div class="modal-content invoice-box" id="printable-invoice">
+            <div class="modal-header no-print">
+                <h3>Tax Invoice Preview</h3>
+                <button class="close-modal" onclick="closeModal('invoice-modal')">&times;</button>
+            </div>
+            <div id="invoice-body"></div>
+            <div class="modal-footer no-print">
+                <button class="btn btn-outline" onclick="window.print()"><i class="fa-solid fa-print"></i> Print / Save PDF</button>
+                <button class="btn btn-primary" onclick="closeModal('invoice-modal')">Done</button>
+            </div>
+        </div>
+    </div>
 
-// ---------- Search ----------
-function renderSearch() {
-  const q = (document.getElementById('globalSearch').value || '').toLowerCase().trim();
-  const box = document.getElementById('searchResults');
-  if (!q) { box.innerHTML = '<p style="color:#6b7280">Type something to search the inventory.</p>'; return; }
-  const pHits = products.filter(p => p.name.toLowerCase().includes(q) || p.cat.toLowerCase().includes(q) || p.id.toLowerCase().includes(q));
-  const oHits = customerOrders.filter(o => o.customer.toLowerCase().includes(q) || o.id.toLowerCase().includes(q) || o.product.toLowerCase().includes(q));
-  const sHits = suppliers.filter(s => s.name.toLowerCase().includes(q) || s.city.toLowerCase().includes(q));
-  if (!pHits.length && !oHits.length && !sHits.length) { box.innerHTML = '<p style="color:#6b7280">Nothing found for "' + esc(q) + '".</p>'; return; }
-  let h = '';
-  if (pHits.length) h += '<h3>Products (' + pHits.length + ')</h3><table><tr><th>Code</th><th>Product</th><th>Category</th><th>Price</th><th>Stock</th></tr>' + pHits.map(p => '<tr><td>' + p.id + '</td><td>' + esc(p.name) + '</td><td>' + esc(p.cat) + '</td><td>' + rs(p.price) + '</td><td>' + p.stock + '</td></tr>').join('') + '</table><br>';
-  if (oHits.length) h += '<h3>Customer Orders (' + oHits.length + ')</h3><table><tr><th>Order</th><th>Customer</th><th>Product</th><th>Total</th><th>Status</th></tr>' + oHits.map(o => '<tr><td>' + o.id + '</td><td>' + esc(o.customer) + '</td><td>' + esc(o.product) + '</td><td>' + rs(o.total) + '</td><td>' + statusBadge(o.status) + '</td></tr>').join('') + '</table><br>';
-  if (sHits.length) h += '<h3>Suppliers (' + sHits.length + ')</h3><table><tr><th>Supplier</th><th>Phone</th><th>City</th></tr>' + sHits.map(s => '<tr><td>' + esc(s.name) + '</td><td>' + esc(s.phone) + '</td><td>' + esc(s.city) + '</td></tr>').join('') + '</table>';
-  box.innerHTML = h;
-}
-
-// ---------- Orders / Purchase / Delivery ----------
-function renderCustomerOrders() {
-  document.getElementById('customerOrderTable').innerHTML = '<table><tr><th>Order</th><th>Customer</th><th>Product</th><th>Qty</th><th>Total</th><th>Date</th><th>Status</th></tr>' + customerOrders.slice().reverse().map(o =>
-    '<tr><td>' + o.id + '</td><td>' + esc(o.customer) + '</td><td>' + esc(o.product) + '</td><td>' + o.qty + '</td><td>' + rs(o.total) + '</td><td>' + o.date + '</td><td>' + statusBadge(o.status) + '</td></tr>').join('') + '</table>';
-}
-function addCustomerOrder() {
-  const customer = document.getElementById('coCustomer').value.trim();
-  const pid = document.getElementById('coProduct').value;
-  const qty = Number(document.getElementById('coQty').value);
-  const p = products.find(x => x.id === pid);
-  if (!customer || !p || !(qty > 0)) { alert('Fill customer name, product and a valid quantity.'); return; }
-  if (qty > p.stock) { alert('Not enough stock. Available: ' + p.stock); return; }
-  p.stock -= qty;
-  const id = 'SO-' + (nextSO++);
-  customerOrders.push({ id, customer, product: p.name, qty, total: p.price * qty, date: today, status: 'Packed' });
-  deliveries.push({ id: 'D-' + (nextD++), order: id, customer, address: '—', date: today, status: 'Out for delivery' });
-  document.getElementById('coCustomer').value = ''; document.getElementById('coQty').value = 1;
-  renderAll();
-  alert('Order ' + id + ' placed. Total ' + rs(p.price * qty) + '.');
-}
-function renderSupplierOrders() {
-  document.getElementById('supplierOrderTable').innerHTML = '<table><tr><th>Order</th><th>Supplier</th><th>Product</th><th>Qty</th><th>Date</th><th>Status</th></tr>' + supplierOrders.slice().reverse().map(o =>
-    '<tr><td>' + o.id + '</td><td>' + esc(o.supplier) + '</td><td>' + esc(o.product) + '</td><td>' + o.qty + '</td><td>' + o.date + '</td><td>' + statusBadge(o.status) + '</td></tr>').join('') + '</table>';
-}
-function renderPurchase() {
-  document.getElementById('purchaseHistory').innerHTML = '<table><tr><th>Product</th><th>Supplier</th><th>Qty</th><th>Date</th></tr>' + purchases.slice().reverse().map(x =>
-    '<tr><td>' + esc(x.product) + '</td><td>' + esc(x.supplier) + '</td><td>' + x.qty + '</td><td>' + x.date + '</td></tr>').join('') + '</table>';
-}
-function addPurchase() {
-  const pid = document.getElementById('puProduct').value;
-  const supplier = document.getElementById('puSupplier').value;
-  const qty = Number(document.getElementById('puQty').value);
-  const p = products.find(x => x.id === pid);
-  if (!p || !(qty > 0)) { alert('Choose a product and a valid quantity.'); return; }
-  p.stock += qty;
-  purchases.push({ product: p.name, supplier, qty, date: today });
-  supplierOrders.push({ id: 'PO-' + (nextPO++), supplier, product: p.name, qty, date: today, status: 'Received' });
-  renderAll();
-  alert(qty + ' x ' + p.name + ' added to stock. New stock: ' + p.stock);
-}
-function renderDeliveries() {
-  document.getElementById('deliveryTable').innerHTML = '<table><tr><th>Delivery</th><th>Order</th><th>Customer</th><th>Address</th><th>Date</th><th>Status</th></tr>' + deliveries.slice().reverse().map(d =>
-    '<tr><td>' + d.id + '</td><td>' + d.order + '</td><td>' + esc(d.customer) + '</td><td>' + esc(d.address) + '</td><td>' + d.date + '</td><td>' + statusBadge(d.status) + '</td></tr>').join('') + '</table>';
-}
-</script>
+    <div id="toast-container"></div>
+    <script src="assets/js/app.js"></script>
 </body>
 </html>
