@@ -119,6 +119,25 @@ Compared with the original project archive:
 - Windows-only (WinForms, .NET Framework 3.5). It does not run on Linux/macOS
   as-is.
 
+## Web version — runs on Mac and Windows
+
+The original app is Windows-only (WinForms + SQL Server Express). A cross-platform
+web version lives in `cross_platform_web/` (Python + Flask + SQLite, same features
+— dashboard, categories, products, suppliers, employees, orders, purchase,
+delivery, search — with Firebase Authentication instead of `tbl_login`):
+
+```sh
+cd cross_platform_web
+pip install -r requirements.txt
+python app.py        # Windows: run_windows.bat, Mac/Linux: ./run_mac_linux.sh
+# open http://127.0.0.1:5000 — sign in with Firebase (create account → verify email → sign in)
+```
+
+Live hosted version: see `cross_platform_web/README.md` for the Render link.
+Demo data is seeded automatically on first run. The hosted version uses an
+ephemeral SQLite database on Render's free tier, so demo data resets when the
+service restarts.
+
 ## License
 
 Free to use and modify for learning and academic projects.
