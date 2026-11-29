@@ -1,0 +1,556 @@
+"""Billing (POS) suite -- mall-counter flow: customer name + phone, then
+products by scan/search into a cart (same product twice merges qty), then
+Generate Bill. Covers validation (empty bill / missing name / bad product /
+over-stock / bad discount all create NOTHING), success paths (1-product,
+multi-product with GST math, duplicate p_id merged server-side), new
+customer auto-save, invoice listing all lines, single-product invoice
+unchanged, billing-page JS (node --check), and old-DB migration of
+customer_orders from the orderno-PK schema to the new id-PK schema.
+
+Run: <venv python> test_billing.py
+"""
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+WORK = tempfile.mkdtemp(prefix="billing-test-")
+APP_SRC = os.path.expanduser("~/workspace/sales-pos/app.py")
+shutil.copy(APP_SRC, os.path.join(WORK, "app.py"))
+sys.path.insert(
+    0, os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web")
+)
+sys.path.insert(0, WORK)  # WORK first: `import app` must pick the copy under test
+os.chdir(WORK)
+
+import app as appmod  # noqa: E402
+
+
+def _db():
+    # Long timeout: PDF routes hold a read connection open during the
+    # slow WeasyPrint render; a 5s default would spuriously lock writers.
+    return sqlite3.connect(os.path.join(WORK, "inventory.db"), timeout=60)
+
+
+def make_client(admin=True):
+    db = _db()
+    if admin:
+        # Idempotent + lock-resilient: several tests/classes call this
+        # in one process (INSERT OR IGNORE), and a slow WeasyPrint
+        # render in an earlier test can hold a read lock on the DB
+        # while this insert waits -- retry instead of failing.
+        for _attempt in range(120):
+            try:
+                db.execute(
+                    "INSERT OR IGNORE INTO users (name, email, firebase_uid, role, created_on)"
+                    " VALUES (?,?,?,?,?)",
+                    ("Test Admin", "admin@test.local", "uid-admin", "admin", "2026-11-29"),
+                )
+                db.commit()
+                break
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e):
+                    raise
+                db.rollback()
+                time.sleep(0.5)
+        else:
+            db.close()
+            raise AssertionError("make_client: users insert locked after 60s")
+        uid = db.execute(
+            "SELECT id FROM users WHERE email='admin@test.local'"
+        ).fetchone()[0]
+    else:
+        uid = 999999  # no such user row -> not admin (staff view)
+    db.close()
+    c = appmod.app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = uid
+        s["user_name"] = "Test Admin" if admin else "Staff"
+        s["user_email"] = "admin@test.local" if admin else "staff@test.local"
+    return c
+
+
+def _orders_count():
+    db = _db()
+    n = db.execute("SELECT COUNT(*) FROM customer_orders").fetchone()[0]
+    db.close()
+    return n
+
+
+def _stock(pid):
+    db = _db()
+    row = db.execute("SELECT qty, sprice, p_name FROM products WHERE p_id=?", (pid,)).fetchone()
+    db.close()
+    return row  # (qty, sprice, p_name)
+
+
+def _set_stock(pid, qty):
+    db = _db()
+    db.execute("UPDATE products SET qty=? WHERE p_id=?", (qty, pid))
+    db.commit()
+    db.close()
+
+
+def _order_rows(orderno):
+    db = _db()
+    rows = db.execute(
+        "SELECT p_name, price, qty, discount FROM customer_orders WHERE orderno=? ORDER BY id",
+        (orderno,),
+    ).fetchall()
+    db.close()
+    return rows
+
+
+def post_bill(c, lines, name="Bill Test", phone="98765 43210", discount="0", method="Cash"):
+    """lines: list of (p_id, qty). Posts the same shape the billing page's
+    cart sends (one p_id + qty pair per cart line)."""
+    data = {"c_name": name, "phone_no": phone, "discount": discount, "method": method}
+    # Flask test client: pass lists for repeated fields.
+    data["p_id"] = [p for p, _ in lines]
+    data["qty"] = [str(q) for _, q in lines]
+    return c.post("/billing", data=data)
+
+
+class BillingRouteTests(unittest.TestCase):
+    def test_route_inventory_has_billing(self):
+        rules = [str(r) for r in appmod.app.url_map.iter_rules()]
+        self.assertEqual(len(rules), 60, "60 url_map rules expected (59 base + /billing)")
+        self.assertIn("/billing", rules)
+        endpoints = {r.endpoint for r in appmod.app.url_map.iter_rules()}
+        self.assertIn("billing", endpoints)
+
+    def test_anonymous_get_redirects_to_login(self):
+        r = appmod.app.test_client().get("/billing")
+        self.assertEqual(r.status_code, 302)
+        self.assertIn("/login", r.headers.get("Location", ""))
+
+    def test_anonymous_post_redirects_to_login(self):
+        r = appmod.app.test_client().post("/billing", data={
+            "c_name": "X", "p_id": "P001", "qty": "1", "discount": "0",
+        })
+        self.assertEqual(r.status_code, 302)
+        self.assertIn("/login", r.headers.get("Location", ""))
+
+    def test_page_renders(self):
+        c = make_client()
+        h = c.get("/billing").get_data(as_text=True)
+        self.assertEqual(c.get("/billing").status_code, 200)
+        for needle in [
+            "<h2>Billing</h2>",
+            "Generate Bill",
+            "Customer Name",
+            "Phone",
+            "Search Product",
+            "Scan Barcode",
+            "Bill Summary",
+            "CGST @ 9%",
+            "SGST @ 9%",
+            "billSearch",
+            "billCartBody",
+            "billFormError",
+            "billCustomerList",
+            "__billingAddProduct",  # scan hook + billing JS define it
+            'href="/billing" class="active"',
+            "scanModal",
+            "data-scan-open",
+        ]:
+            self.assertIn(needle, h, "missing on /billing: %s" % needle)
+        # Product JSON is embedded for the autocomplete (id/name/stock/price).
+        m = re.search(r"var PRODS = (\[.*?\]);", h, re.S)
+        self.assertIsNotNone(m, "PRODS JSON missing")
+        prods = json.loads(m.group(1))
+        self.assertGreaterEqual(len(prods), 500)
+        self.assertEqual({"id", "name", "stock", "price"}, set(prods[0].keys()))
+        # Customer datalist options are present (seed customers exist).
+        self.assertIn("<option value=", h)
+
+    def test_billing_script_passes_node_check(self):
+        c = make_client()
+        h = c.get("/billing").get_data(as_text=True)
+        scripts = re.findall(r"<script>(.*?)</script>", h, re.S)
+        bill_js = [s for s in scripts if "billSearch" in s]
+        self.assertEqual(len(bill_js), 1, "exactly one billing script block expected")
+        js_path = os.path.join(WORK, "billing-page.js")
+        with open(js_path, "w") as f:
+            f.write(bill_js[0])
+        r = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, "node --check failed: %s" % r.stderr)
+        # Merge logic: same product twice must add qty, never a second line.
+        self.assertIn("if (line) {", bill_js[0])
+        self.assertIn("line.qty += 1", bill_js[0])
+        self.assertIn("data-inc", bill_js[0])
+        self.assertIn("data-dec", bill_js[0])
+        self.assertIn("data-del", bill_js[0])
+
+
+class BillingValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.c = make_client()
+        _set_stock("P001", 10)
+        _set_stock("P002", 5)
+        self.before = _orders_count()
+        self.stock1 = _stock("P001")[0]
+        self.stock2 = _stock("P002")[0]
+
+    def assert_nothing_created(self):
+        self.assertEqual(_orders_count(), self.before)
+        self.assertEqual(_stock("P001")[0], self.stock1)
+        self.assertEqual(_stock("P002")[0], self.stock2)
+
+    def test_empty_cart_rejected(self):
+        r = post_bill(self.c, [], name="Bill Test")
+        self.assertEqual(r.status_code, 302)
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertIn("Bill khaali hai", h)
+        self.assert_nothing_created()
+
+    def test_missing_customer_name_rejected(self):
+        r = post_bill(self.c, [("P001", 1)], name="")
+        self.assertEqual(r.status_code, 302)
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertIn("naam bharna zaroori hai", h)
+        self.assert_nothing_created()
+
+    def test_whitespace_only_name_rejected(self):
+        r = post_bill(self.c, [("P001", 1)], name="   ")
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertIn("naam bharna zaroori hai", h)
+        self.assert_nothing_created()
+
+    def test_bad_product_rejected(self):
+        for bad in ["", "NOPE123"]:
+            r = post_bill(self.c, [(bad, 1)])
+            h = self.c.get("/billing").get_data(as_text=True)
+            self.assertIn("nahi mila", h)
+            self.assert_nothing_created()
+
+    def test_qty_zero_rejected(self):
+        r = post_bill(self.c, [("P001", 0)])
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertIn("quantity galat hai", h)
+        self.assert_nothing_created()
+
+    def test_qty_negative_rejected(self):
+        r = post_bill(self.c, [("P001", -2)])
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertIn("quantity galat hai", h)
+        self.assert_nothing_created()
+
+    def test_qty_non_numeric_rejected(self):
+        r = self.c.post("/billing", data={
+            "c_name": "Bill Test", "phone_no": "98765 43210",
+            "p_id": ["P001"], "qty": ["abc"], "discount": "0", "method": "Cash",
+        })
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertIn("Quantity galat hai", h)
+        self.assert_nothing_created()
+
+    def test_out_of_stock_line_rejected(self):
+        r = post_bill(self.c, [("P001", 11)])  # stock is 10
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertIn("stock kam hai", h)
+        self.assert_nothing_created()
+
+    def test_one_bad_line_rejects_whole_bill(self):
+        # A good line + an over-stock line must create NOTHING (atomic).
+        r = post_bill(self.c, [("P001", 1), ("P002", 99)])
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertIn("stock kam hai", h)
+        self.assert_nothing_created()
+
+    def test_discount_over_subtotal_rejected(self):
+        r = post_bill(self.c, [("P001", 1)], discount="999999")
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertIn("Discount 0 se", h)
+        self.assert_nothing_created()
+
+    def test_negative_discount_rejected(self):
+        r = post_bill(self.c, [("P001", 1)], discount="-50")
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertIn("Discount 0 se", h)
+        self.assert_nothing_created()
+
+    def test_bad_payment_method_rejected(self):
+        r = post_bill(self.c, [("P001", 1)], method="Barter")
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertIn("Payment method galat hai", h)
+        self.assert_nothing_created()
+
+
+class BillingSuccessTests(unittest.TestCase):
+    def setUp(self):
+        self.c = make_client()
+        _set_stock("P001", 10)
+        _set_stock("P002", 5)
+        _set_stock("P003", 8)
+
+    def _bill(self, lines, **kw):
+        r = post_bill(self.c, lines, **kw)
+        self.assertEqual(r.status_code, 302, "bill should redirect to invoice")
+        loc = r.headers["Location"]
+        self.assertTrue(loc.startswith("/invoice/SO-"), "redirect not to invoice: %s" % loc)
+        return loc.rsplit("/", 1)[-1]
+
+    def test_one_product_bill(self):
+        qty_before, price, name = _stock("P001")
+        orderno = self._bill([("P001", 2)], name="Rahul Verma", phone="9876543210", method="UPI")
+        rows = _order_rows(orderno)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], name)
+        self.assertEqual(rows[0][2], 2)  # qty
+        self.assertEqual(_stock("P001")[0], qty_before - 2)
+        # One deliveries row, one payment row (taxable = pre-GST, by design).
+        db = _db()
+        self.assertEqual(db.execute(
+            "SELECT COUNT(*) FROM deliveries WHERE orderno=?", (orderno,)).fetchone()[0], 1)
+        pay = db.execute(
+            "SELECT amount, method FROM payments WHERE orderno=?", (orderno,)).fetchone()
+        db.close()
+        math = appmod._invoice_math_lines([(price, 2, 0.0)])
+        self.assertEqual(pay[0], math["taxable"])
+        self.assertEqual(pay[1], "UPI")
+        # Invoice renders the single line with the same totals as before.
+        h = self.c.get("/invoice/%s" % orderno).get_data(as_text=True)
+        self.assertIn(name, h)
+        self.assertIn(appmod._rs(math["total"]), h)
+        self.assertIn(appmod._rs(math["cgst"]), h)
+
+    def test_multi_product_bill_with_discount_and_gst(self):
+        _, price1, name1 = _stock("P001")
+        _, price2, name2 = _stock("P002")
+        _, price3, name3 = _stock("P003")
+        orderno = self._bill(
+            [("P001", 2), ("P002", 3), ("P003", 1)],
+            name="Meena Gupta", discount="100", method="Card",
+        )
+        rows = _order_rows(orderno)
+        self.assertEqual(len(rows), 3, "one order row per product")
+        self.assertEqual([r[0] for r in rows], [name1, name2, name3])
+        # Discount lives on the first line only.
+        self.assertEqual(rows[0][3], 100.0)
+        self.assertEqual(rows[1][3], 0.0)
+        self.assertEqual(rows[2][3], 0.0)
+        # Stock decremented per line.
+        self.assertEqual(_stock("P001")[0], 8)
+        self.assertEqual(_stock("P002")[0], 2)
+        self.assertEqual(_stock("P003")[0], 7)
+        # GST math via the shared helper.
+        math = appmod._invoice_math_lines([
+            (price1, 2, 100.0), (price2, 3, 0.0), (price3, 1, 0.0),
+        ])
+        expected_total = round(price1 * 2 + price2 * 3 + price3 * 1, 2)
+        self.assertEqual(math["subtotal"], expected_total)
+        self.assertEqual(math["taxable"], round(expected_total - 100, 2))
+        self.assertEqual(math["cgst"], round(math["taxable"] * 0.09, 2))
+        self.assertEqual(math["sgst"], math["cgst"])
+        self.assertEqual(math["total"], round(math["taxable"] + 2 * math["cgst"], 2))
+        # Invoice lists ALL lines and the grand total.
+        h = self.c.get("/invoice/%s" % orderno).get_data(as_text=True)
+        for nm in (name1, name2, name3):
+            self.assertIn(nm, h, "invoice missing line: %s" % nm)
+        self.assertIn(appmod._rs(math["total"]), h)
+        # Payment row = taxable amount (pre-GST), method Card.
+        db = _db()
+        pay = db.execute(
+            "SELECT amount, method FROM payments WHERE orderno=?", (orderno,)).fetchone()
+        db.close()
+        self.assertEqual(pay[0], math["taxable"])
+        self.assertEqual(pay[1], "Card")
+
+    def test_duplicate_pid_merged_server_side(self):
+        qty_before, _, _ = _stock("P001")
+        orderno = self._bill([("P001", 1), ("P001", 2)], name="Merge Test")
+        rows = _order_rows(orderno)
+        self.assertEqual(len(rows), 1, "duplicate p_id must merge to one row")
+        self.assertEqual(rows[0][2], 3, "qty must be summed")
+        self.assertEqual(_stock("P001")[0], qty_before - 3)
+
+    def test_new_customer_auto_saved(self):
+        db = _db()
+        before = db.execute(
+            "SELECT COUNT(*) FROM customers WHERE UPPER(name)=UPPER(?)", ("Neha Sharma",)).fetchone()[0]
+        db.close()
+        self.assertEqual(before, 0)
+        self._bill([("P001", 1)], name="Neha Sharma", phone="9123456789")
+        db = _db()
+        row = db.execute(
+            "SELECT name, phone FROM customers WHERE UPPER(name)=UPPER(?)", ("Neha Sharma",)).fetchone()
+        db.close()
+        self.assertIsNotNone(row)
+        self.assertEqual(row[0], "Neha Sharma")
+        self.assertEqual(row[1], "9123456789")
+
+    def test_existing_customer_not_duplicated_case_insensitive(self):
+        self._bill([("P001", 1)], name="Anita Devi", phone="9111111111")
+        db = _db()
+        n1 = db.execute(
+            "SELECT COUNT(*) FROM customers WHERE UPPER(name)=UPPER(?)", ("Anita Devi",)).fetchone()[0]
+        db.close()
+        self.assertEqual(n1, 1)
+        # Same name, different case, no phone: no second row, phone kept.
+        self._bill([("P001", 1)], name="anita devi", phone="")
+        db = _db()
+        rows = db.execute(
+            "SELECT name, phone FROM customers WHERE UPPER(name)=UPPER(?)", ("Anita Devi",)).fetchall()
+        db.close()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], "Anita Devi")
+        self.assertEqual(rows[0][1], "9111111111")
+
+    def test_existing_customer_phone_backfilled(self):
+        db = _db()
+        db.execute(
+            "INSERT INTO customers (name, phone, address, created_on) VALUES (?,?,?,?)",
+            ("NoPhone Kumar", None, None, "2026-11-29"),
+        )
+        db.commit()
+        db.close()
+        self._bill([("P001", 1)], name="NoPhone Kumar", phone="9000000000")
+        db = _db()
+        row = db.execute(
+            "SELECT phone FROM customers WHERE name=?", ("NoPhone Kumar",)).fetchone()
+        db.close()
+        self.assertEqual(row[0], "9000000000")
+
+    def test_activity_log_written(self):
+        orderno = self._bill([("P001", 1)], name="Log Test")
+        db = _db()
+        row = db.execute(
+            "SELECT detail FROM activity_logs WHERE action='billing' AND detail LIKE ?",
+            ("%" + orderno + "%",),
+        ).fetchone()
+        db.close()
+        self.assertIsNotNone(row, "billing activity log missing")
+
+
+class BillingInvoiceTests(unittest.TestCase):
+    def test_invoice_math_lines_equals_old_math_single_line(self):
+        # Single-product invoices must render exactly as before.
+        for price, qty, disc in [(100.0, 1, 0.0), (499.0, 3, 50.0), (1299.99, 2, 0.0)]:
+            old = appmod._invoice_math(price, qty, disc)
+            new = appmod._invoice_math_lines([(price, qty, disc)])
+            self.assertEqual(old, new, "math mismatch for %s x %s disc %s" % (price, qty, disc))
+
+    def test_orders_single_product_invoice_unchanged(self):
+        c = make_client()
+        _set_stock("P001", 10)
+        _, price, name = _stock("P001")
+        r = c.post("/orders", data={
+            "c_name": "Old Flow Test", "p_id": "P001", "qty": "2", "discount": "10",
+        })
+        self.assertEqual(r.status_code, 302)
+        # /orders on success redirects back to /orders with a flash (it does
+        # NOT go to the invoice) -- read the new orderno from the DB.
+        self.assertEqual(r.headers["Location"], "/orders")
+        db = _db()
+        orderno = db.execute(
+            "SELECT orderno FROM customer_orders ORDER BY id DESC LIMIT 1").fetchone()[0]
+        db.close()
+        math = appmod._invoice_math(price, 2, 10.0)
+        h = c.get("/invoice/%s" % orderno).get_data(as_text=True)
+        self.assertIn(name, h)
+        self.assertIn(appmod._rs(math["total"]), h)
+        self.assertIn(appmod._rs(math["cgst"]), h)
+        self.assertIn(appmod._rs(math["sgst"]), h)
+        # And the same orderno renders identically via the multi-line path.
+        db = _db()
+        db.row_factory = sqlite3.Row  # _invoice_data indexes rows by name
+        data = appmod._invoice_data(db, orderno)
+        db.close()
+        self.assertEqual(len(data["lines"]), 1)
+        self.assertEqual(data["math"], math)
+
+    def test_invoices_list_renders_with_multi_line_bill(self):
+        c = make_client()
+        _set_stock("P001", 10)
+        _set_stock("P002", 5)
+        r = post_bill(c, [("P001", 1), ("P002", 1)], name="List Test")
+        self.assertEqual(r.status_code, 302)
+        orderno = r.headers["Location"].rsplit("/", 1)[-1]
+        h = c.get("/invoices").get_data(as_text=True)
+        self.assertEqual(c.get("/invoices").status_code, 200)
+        self.assertIn(orderno, h)
+
+
+class BillingMigrationTests(unittest.TestCase):
+    """Old-DB migration: hand-build a database with the PRE-POS schema
+    (customer_orders orderno TEXT PRIMARY KEY, no id column, no discount
+    column -- the pre-PIN live shape is orderno PK + discount, so this
+    covers both), one old order in it, then import the app copy and let
+    init_db() migrate it. Runs in a subprocess so the import happens
+    after the old DB is in place."""
+
+    HELPER = r'''
+import os, sqlite3, sys
+WORK = sys.argv[1]
+os.chdir(WORK)
+sys.path.insert(0, os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web"))
+sys.path.insert(0, WORK)
+db_path = os.path.join(WORK, "inventory.db")
+db = sqlite3.connect(db_path)
+db.execute("""CREATE TABLE products (
+    p_id TEXT PRIMARY KEY, p_name TEXT NOT NULL, category TEXT,
+    qty INTEGER DEFAULT 0, unit TEXT, sprice REAL, cprice REAL,
+    barcode TEXT, description TEXT, image TEXT, expiry_date TEXT)""")
+db.execute("INSERT INTO products (p_id, p_name, category, qty, unit, sprice, cprice) VALUES ('P001','Mig Product','General',10,'pcs',100.0,80.0)")
+db.execute("INSERT INTO products (p_id, p_name, category, qty, unit, sprice, cprice) VALUES ('P002','Mig Product Two','General',5,'pcs',50.0,40.0)")
+# OLD customer_orders: orderno is the PK, no id, no discount.
+db.execute("""CREATE TABLE customer_orders (
+    orderno TEXT PRIMARY KEY, c_name TEXT, address TEXT, phone_no TEXT,
+    p_name TEXT, price REAL, qty INTEGER, order_date TEXT,
+    delivery_date TEXT, status TEXT)""")
+db.execute("INSERT INTO customer_orders (orderno, c_name, p_name, price, qty, order_date, delivery_date, status) VALUES ('SO-099','Old Customer','Mig Product',100.0,2,'2026-11-28','2026-11-30','Packed')")
+db.commit()
+db.close()
+import app as appmod
+db = sqlite3.connect(db_path)
+cols = [r[1] for r in db.execute("PRAGMA table_info(customer_orders)").fetchall()]
+pk = [r[1] for r in db.execute("PRAGMA table_info(customer_orders)").fetchall() if r[5]]
+row = db.execute("SELECT orderno, c_name, p_name, qty FROM customer_orders WHERE orderno='SO-099'").fetchone()
+print("COLS", cols)
+print("PK", pk)
+print("OLD_ROW", row)
+assert pk == ["id"], "pk should be id after migration, got %r" % pk
+assert "discount" in cols, "discount column missing after migration"
+assert row == ("SO-099", "Old Customer", "Mig Product", 2), "old order lost: %r" % (row,)
+# A multi-line bill must now work on the migrated DB.
+c = appmod.app.test_client()
+db.execute("INSERT OR IGNORE INTO users (name, email, firebase_uid, role, created_on) VALUES ('T','a@t.local','uid-x','admin','2026-11-29')")
+db.commit()
+uid = db.execute("SELECT id FROM users WHERE email='a@t.local'").fetchone()[0]
+db.close()
+with c.session_transaction() as s:
+    s["user_id"] = uid; s["user_name"] = "T"; s["user_email"] = "a@t.local"
+r = c.post("/billing", data={"c_name": "Mig New", "phone_no": "9000000000", "p_id": ["P001", "P002"], "qty": ["1", "2"], "discount": "0", "method": "Cash"})
+print("BILL_STATUS", r.status_code, r.headers.get("Location"))
+assert r.status_code == 302 and r.headers.get("Location", "").startswith("/invoice/SO-"), "multi-line bill failed on migrated DB"
+db = sqlite3.connect(db_path)
+n = db.execute("SELECT COUNT(*) FROM customer_orders WHERE orderno LIKE 'SO-%' AND orderno != 'SO-099'").fetchone()[0]
+print("NEW_LINES", n)
+assert n == 2, "expected 2 lines for the new bill, got %s" % n
+print("MIGRATION_OK")
+'''
+
+    def test_old_db_migrates_and_multi_line_bill_works(self):
+        work = tempfile.mkdtemp(prefix="billing-mig-")
+        shutil.copy(APP_SRC, os.path.join(work, "app.py"))
+        helper = os.path.join(work, "mig_check.py")
+        with open(helper, "w") as f:
+            f.write(self.HELPER)
+        r = subprocess.run(
+            [sys.executable, helper, work],
+            capture_output=True, text=True, timeout=300,
+        )
+        self.assertEqual(r.returncode, 0, "migration helper failed:\n%s\n%s" % (r.stdout, r.stderr))
+        self.assertIn("MIGRATION_OK", r.stdout)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

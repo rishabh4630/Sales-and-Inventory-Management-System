@@ -123,7 +123,8 @@ def init_db(seed=True):
             basic REAL
         );
         CREATE TABLE IF NOT EXISTS customer_orders (
-            orderno TEXT PRIMARY KEY,
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            orderno TEXT NOT NULL,
             c_name TEXT NOT NULL,
             address TEXT,
             phone_no TEXT,
@@ -132,7 +133,8 @@ def init_db(seed=True):
             qty INTEGER NOT NULL DEFAULT 1,
             order_date TEXT,
             delivery_date TEXT,
-            status TEXT NOT NULL DEFAULT 'Packed'
+            status TEXT NOT NULL DEFAULT 'Packed',
+            discount REAL NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS supplier_orders (
             o_no TEXT PRIMARY KEY,
@@ -265,6 +267,34 @@ def _migrate(db):
         for col, ddl in additions:
             if col not in have:
                 db.execute("ALTER TABLE %s ADD COLUMN %s %s" % (tbl, col, ddl))
+    # Billing (POS): one bill = one orderno shared by one row per product,
+    # so orderno can no longer be the PRIMARY KEY. Old databases have
+    # orderno TEXT PRIMARY KEY and no id column -- rebuild the table once
+    # (SQLite cannot ALTER a PK): new table, copy every row, swap.
+    # Idempotent: skipped once the id column exists.
+    info = db.execute("PRAGMA table_info(customer_orders)").fetchall()
+    names = [r[1] for r in info]
+    pk = [r[1] for r in info if r[5]]
+    if "id" not in names and pk == ["orderno"]:
+        db.execute("DROP TABLE IF EXISTS customer_orders_new")
+        db.execute(
+            "CREATE TABLE customer_orders_new ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, orderno TEXT NOT NULL, "
+            "c_name TEXT NOT NULL, address TEXT, phone_no TEXT, "
+            "p_name TEXT NOT NULL, price REAL NOT NULL DEFAULT 0, "
+            "qty INTEGER NOT NULL DEFAULT 1, order_date TEXT, "
+            "delivery_date TEXT, status TEXT NOT NULL DEFAULT 'Packed', "
+            "discount REAL NOT NULL DEFAULT 0)"
+        )
+        db.execute(
+            "INSERT INTO customer_orders_new "
+            "(orderno, c_name, address, phone_no, p_name, price, qty, "
+            "order_date, delivery_date, status, discount) "
+            "SELECT orderno, c_name, address, phone_no, p_name, price, qty, "
+            "order_date, delivery_date, status, discount FROM customer_orders"
+        )
+        db.execute("DROP TABLE customer_orders")
+        db.execute("ALTER TABLE customer_orders_new RENAME TO customer_orders")
 
 
 def _invoice_no(orderno, order_date):
@@ -274,14 +304,16 @@ def _invoice_no(orderno, order_date):
     return "INV-%s-%s" % (year, digits.zfill(4) if digits else "0000")
 
 
-def _invoice_math(price, qty, discount=0.0):
-    """GST invoice math. Prices are exclusive of GST; GST is 18%,
-    split CGST 9% + SGST 9% (intra-state). Returns rounded rupees."""
+def _invoice_math_lines(lines):
+    """GST invoice math over (price, qty, discount) lines. Prices are
+    exclusive of GST; GST is 18%, split CGST 9% + SGST 9% (intra-state).
+    A bill's discount lives on its first line, so summing the discounts
+    gives the bill discount. Returns rounded rupees."""
+    subtotal = round(sum(float(p) * int(q) for p, q, _d in lines), 2)
     try:
-        discount = float(discount or 0)
+        discount = sum(float(d or 0) for _p, _q, d in lines)
     except (TypeError, ValueError):
         discount = 0.0
-    subtotal = round(float(price) * int(qty), 2)
     taxable = round(max(subtotal - discount, 0.0), 2)
     cgst = round(taxable * 0.09, 2)
     sgst = round(taxable * 0.09, 2)
@@ -293,6 +325,16 @@ def _invoice_math(price, qty, discount=0.0):
         "sgst": sgst,
         "total": round(taxable + cgst + sgst, 2),
     }
+
+
+def _invoice_math(price, qty, discount=0.0):
+    """GST invoice math for a single line. Prices are exclusive of GST;
+    GST is 18%, split CGST 9% + SGST 9% (intra-state)."""
+    try:
+        discount = float(discount or 0)
+    except (TypeError, ValueError):
+        discount = 0.0
+    return _invoice_math_lines([(price, qty, discount)])
 
 
 def _stock_pill(qty):
@@ -1249,7 +1291,7 @@ def auth_firebase():
 # descriptions, flash messages, product names) stays English.
 I18N = {
     "en": {
-        "dashboard": "Dashboard", "new_sale": "New Sale", "sales_history": "Sales History",
+        "dashboard": "Dashboard", "new_sale": "New Sale", "billing": "Billing", "sales_history": "Sales History",
         "invoices": "Invoices", "returns": "Returns & Refunds", "products": "Products",
         "categories": "Categories", "stock_alerts": "Stock Alerts", "stock_audit": "Stock Audit", "all_orders": "All Orders",
         "deliveries": "Deliveries", "customers": "Customers", "suppliers": "Suppliers",
@@ -1266,7 +1308,7 @@ I18N = {
         "page_foot": "Sales and Inventory Management System \u2014 Flask + SQLite cross-platform version (original: VB.NET WinForms + SQL Server Express). Login by Firebase Auth.",
     },
     "hi": {
-        "dashboard": "\u0921\u0948\u0936\u092c\u094b\u0930\u094d\u0921", "new_sale": "\u0928\u0908 \u092c\u093f\u0915\u094d\u0930\u0940", "sales_history": "\u092c\u093f\u0915\u094d\u0930\u0940 \u0907\u0924\u093f\u0939\u093e\u0938",
+        "dashboard": "\u0921\u0948\u0936\u092c\u094b\u0930\u094d\u0921", "new_sale": "\u0928\u0908 \u092c\u093f\u0915\u094d\u0930\u0940", "billing": "\u092c\u093f\u0932\u093f\u0902\u0917", "sales_history": "\u092c\u093f\u0915\u094d\u0930\u0940 \u0907\u0924\u093f\u0939\u093e\u0938",
         "invoices": "\u092c\u093f\u0932", "returns": "\u0935\u093e\u092a\u0938\u0940 \u0914\u0930 \u0930\u093f\u092b\u0902\u0921", "products": "\u0909\u0924\u094d\u092a\u093e\u0926",
         "categories": "\u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901", "stock_alerts": "\u0938\u094d\u091f\u0949\u0915 \u091a\u0947\u0924\u093e\u0935\u0928\u0940", "stock_audit": "\u0938\u094d\u091f\u0949\u0915 \u0911\u0921\u093f\u091f", "all_orders": "\u0938\u092d\u0940 \u0911\u0930\u094d\u0921\u0930",
         "deliveries": "\u0921\u093f\u0932\u0940\u0935\u0930\u0940", "customers": "\u0917\u094d\u0930\u093e\u0939\u0915", "suppliers": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e",
@@ -1329,10 +1371,16 @@ _TITLE_HI = {
     "Settings": "\u0938\u0947\u091f\u093f\u0902\u0917\u094d\u0938",
     "Stock Audit": "\u0938\u094d\u091f\u0949\u0915 \u0911\u0921\u093f\u091f",
     "New Sale": "\u0928\u0908 \u092c\u093f\u0915\u094d\u0930\u0940",
+    "Billing": "\u092c\u093f\u0932\u093f\u0902\u0917",
 }
 
 _BODY_HI = {
     "<h2>Dashboard</h2>": "<h2>\u0921\u0948\u0936\u092c\u094b\u0930\u094d\u0921</h2>",
+    "<h2>Billing</h2>": "<h2>\u092c\u093f\u0932\u093f\u0902\u0917</h2>",
+    "<h3>1. Customer</h3>": "<h3>1. \u0917\u094d\u0930\u093e\u0939\u0915</h3>",
+    "<h3>2. Add Products</h3>": "<h3>2. \u0909\u0924\u094d\u092a\u093e\u0926 \u091c\u094b\u0921\u093c\u0947\u0902</h3>",
+    "<h3>3. Bill Summary</h3>": "<h3>3. \u092c\u093f\u0932 \u0938\u093e\u0930\u093e\u0902\u0936</h3>",
+    ">Generate Bill</button>": ">\u092c\u093f\u0932 \u092c\u0928\u093e\u090f\u0902</button>",
     "<h3>Next 7 days estimate</h3>": "<h3>\u0905\u0917\u0932\u0947 7 \u0926\u093f\u0928 \u0915\u093e \u0905\u0928\u0941\u092e\u093e\u0928</h3>",
     "Based on the last 30 days\u2019 average daily revenue of": "\u092a\u093f\u091b\u0932\u0947 30 \u0926\u093f\u0928 \u0915\u0940 \u0914\u0938\u0924 \u0926\u0948\u0928\u093f\u0915 \u0915\u092e\u093e\u0908",
     "An estimate from past sales \u2014 not a guarantee.": "\u092a\u093f\u091b\u0932\u0940 \u092c\u093f\u0915\u094d\u0930\u0940 \u0915\u0947 \u0906\u0927\u093e\u0930 \u092a\u0930 \u090f\u0915 \u0905\u0928\u0941\u092e\u093e\u0928, \u0917\u093e\u0930\u0902\u091f\u0940 \u0928\u0939\u0940\u0902\u0964",
@@ -1964,8 +2012,8 @@ th.sortable:hover { color: var(--ink); }
   .panel { padding: 16px; }
   .topbar .user { display: none; }
 }
-/* Barcode scanner modal (camera). Markup + JS live only on the Products
-   and New Sale pages; these styles are inert elsewhere. */
+/* Barcode scanner modal (camera). Markup + JS live only on the Products,
+   New Sale and Billing pages; these styles are inert elsewhere. */
 .scan-modal { position: fixed; inset: 0; z-index: 90; display: none; align-items: flex-start; justify-content: center; padding: 18px; background: rgba(15,23,42,.55); }
 .scan-modal.open { display: flex; }
 .scan-card { background: var(--surface); color: var(--ink); border-radius: 16px; box-shadow: 0 18px 50px rgba(2,6,23,.28); width: min(480px, 100%); max-height: calc(100vh - 36px); overflow: auto; padding: 18px; }
@@ -1982,6 +2030,10 @@ th.sortable:hover { color: var(--ink); }
 .prod-suggest button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px; cursor: pointer; font: inherit; color: var(--ink); }
 .prod-suggest button:hover { background: var(--bg); }
 .prod-suggest .no-match { padding: 8px 10px; color: var(--ink-soft); }
+/* Billing (POS) cart -- qty steppers inside the cart table. */
+.bill-qty { display: inline-flex; align-items: center; gap: 4px; }
+.bill-qty button { min-width: 28px; height: 28px; padding: 0 8px; margin: 0; }
+.bill-qty .qty-val { min-width: 22px; text-align: center; font-weight: 600; }
 .scan-stock-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 10px; }
 .scan-stock-form .field { flex: 1; min-width: 120px; }
 .scan-stock-form button { margin: 0; }
@@ -2000,6 +2052,7 @@ th.sortable:hover { color: var(--ink); }
     <a href="/" class="{{ 'active' if active=='dashboard' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>{{ t('dashboard') }}</a>
     <h3>{{ t('sec_sales') }}</h3>
     <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>{{ t('new_sale') }}</a>
+    <a href="/billing" class="{{ 'active' if active=='billing' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>{{ t('billing') }}</a>
     <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>{{ t('sales_history') }}</a>
     <a href="/invoices" class="{{ 'active' if active=='invoices' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>{{ t('invoices') }}</a>
     <a href="/returns" class="{{ 'active' if active=='returns' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>{{ t('returns') }}</a>
@@ -3018,7 +3071,7 @@ def delete_category(cat_id):
 # ---------------------------------------------------------------------------
 # Barcode scanner (camera) -- html5-qrcode (MIT) via CDN, client-side only.
 # No new Python dependency, no API key. The scanner UI is included ONLY in
-# the Products and New Sale page bodies. Manual code entry always stays
+# the Products, New Sale and Billing page bodies. Manual code entry always stays
 # available (CDN offline, no camera, permission denied). The camera stream
 # is stopped/released whenever the modal closes.
 # Lookup matches the product `code` field (p_id) -- there is no separate
@@ -3075,6 +3128,14 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
       closeScanner(true);
       return;
     }
+    if (mode === 'billing') {
+      // Billing (POS): add the scanned product to the cart (same product
+      // twice merges the qty there). The hook is defined by the Billing
+      // page; if it is missing, the scan is simply ignored.
+      if (typeof window.__billingAddProduct === 'function') { window.__billingAddProduct(p); }
+      closeScanner(true);
+      return;
+    }
     var sups = window.__scanSuppliers || [];
     var supOpts = sups.map(function (s) {
       return '<option value="' + esc(s) + '"' + (s === p.supplier ? ' selected' : '') + '>' + esc(s) + '</option>';
@@ -3102,6 +3163,10 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
     if (mode === 'orders') {
       var note = document.getElementById('scanOrderNote');
       if (note) { note.innerHTML = 'Product nahi mila: <b>' + esc(code) + '</b> — <a href="' + addUrl + '">Add Product</a> se pehle jodein.'; }
+    }
+    if (mode === 'billing') {
+      var bnote = document.getElementById('scanBillNote');
+      if (bnote) { bnote.innerHTML = 'Product nahi mila: <b>' + esc(code) + '</b> — <a href="' + addUrl + '">Add Product</a> se pehle jodein.'; }
     }
   }
   function lookupOnline(code) {
@@ -3243,9 +3308,10 @@ PIN_SCRIPT = """
 
 
 def scan_ui(mode, suppliers_json="[]"):
-    """Scanner modal + scripts for one page (mode 'products' or 'orders').
+    """Scanner modal + scripts for one page (mode 'products', 'orders'
+    or 'billing').
 
-    Included ONLY in the Products and New Sale page bodies.
+    Included ONLY in the Products, New Sale and Billing page bodies.
     """
     return (
         '<div class="scan-modal" id="scanModal" data-scan-mode="' + mode + '">'
@@ -3974,6 +4040,317 @@ def orders():
 
 
 # ---------------------------------------------------------------------------
+# Routes - Billing (mall-counter POS)
+# Mall flow: customer name + phone first, then products go into a cart by
+# scan or search (same product twice merges the qty), then Generate Bill.
+# Server-side validation mirrors the /orders route and blocks every
+# empty/invalid bill (empty cart, missing name, missing/invalid product,
+# over-stock, bad discount, bad payment method) -- nothing is created on
+# failure. On success one bill = one orderno, one customer_orders row per
+# product (discount on the first line), one deliveries row, stock
+# decremented per line, and the bill is recorded as paid (payment method
+# from the bill, pre-GST taxable amount -- the customer ledger totals are
+# pre-GST by design, so the bill balances to zero there). Then the GST
+# invoice for that orderno is shown.
+# ---------------------------------------------------------------------------
+@app.route("/billing", methods=["GET", "POST"])
+@login_required
+def billing():
+    db = get_db()
+    if request.method == "POST":
+        c_name = request.form.get("c_name", "").strip()
+        phone = request.form.get("phone_no", "").strip() or None
+        p_ids = request.form.getlist("p_id")
+        qtys = request.form.getlist("qty")
+        try:
+            discount = float(request.form.get("discount", "0") or 0)
+        except ValueError:
+            discount = 0.0
+        method = request.form.get("method", "Cash").strip()
+        if not c_name:
+            flash("Customer ka naam bharna zaroori hai — pehle naam likhein.", "error")
+            return redirect(url_for("billing"))
+        if not p_ids:
+            flash("Bill khaali hai — pehle koi product scan ya search karke jodein.", "error")
+            return redirect(url_for("billing"))
+        if len(p_ids) != len(qtys):
+            flash("Bill ka data gadbad hai — dobara try karein.", "error")
+            return redirect(url_for("billing"))
+        # Group by product first: the same product twice in one bill merges
+        # into a single line (the cart does this in JS; the server must not
+        # trust it -- a crafted post could still send duplicates).
+        merged = {}
+        order = []
+        for pid, q in zip(p_ids, qtys):
+            pid = (pid or "").strip()
+            try:
+                qty = int(q)
+            except (TypeError, ValueError):
+                flash("Quantity galat hai — dobara try karein.", "error")
+                return redirect(url_for("billing"))
+            if not pid or qty < 1:
+                flash("Bill mein koi product ya quantity galat hai — dobara try karein.", "error")
+                return redirect(url_for("billing"))
+            if pid not in merged:
+                merged[pid] = 0
+                order.append(pid)
+            merged[pid] += qty
+        lines = []
+        for pid in order:
+            product = db.execute("SELECT * FROM products WHERE p_id=?", (pid,)).fetchone()
+            if product is None:
+                flash("Product '%s' nahi mila — bill dobara banayein." % pid, "error")
+                return redirect(url_for("billing"))
+            if merged[pid] > product["qty"]:
+                flash("'%s' ka stock kam hai. Available: %d." % (product["p_name"], product["qty"]), "error")
+                return redirect(url_for("billing"))
+            lines.append((product, merged[pid]))
+        subtotal = round(sum(p["sprice"] * q for p, q in lines), 2)
+        if discount < 0 or discount > subtotal:
+            flash("Discount 0 se %s ke beech hona chahiye." % _rs(subtotal), "error")
+            return redirect(url_for("billing"))
+        if method not in ("Cash", "UPI", "Card"):
+            flash("Payment method galat hai.", "error")
+            return redirect(url_for("billing"))
+        # Everything is valid -- create the bill.
+        orderno = _next_id(db, "customer_orders", "orderno", "SO-", 3)
+        order_date = _today()
+        delivery_date = (date.today() + timedelta(days=2)).isoformat()
+        existing = db.execute(
+            "SELECT * FROM customers WHERE UPPER(name)=UPPER(?)", (c_name,)
+        ).fetchone()
+        if existing is None:
+            db.execute(
+                "INSERT INTO customers (name, phone, address, created_on) VALUES (?,?,?,?)",
+                (c_name, phone, None, _today()),
+            )
+        elif phone and not (existing["phone"] or "").strip():
+            db.execute("UPDATE customers SET phone=? WHERE id=?", (phone, existing["id"]))
+        for i, (product, qty) in enumerate(lines):
+            line_discount = discount if i == 0 else 0.0
+            db.execute("UPDATE products SET qty = qty - ? WHERE p_id=?", (qty, product["p_id"]))
+            db.execute(
+                "INSERT INTO customer_orders (orderno, c_name, address, phone_no, p_name, price, qty, order_date, delivery_date, status, discount)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    orderno, c_name, None, phone, product["p_name"], product["sprice"],
+                    qty, order_date, delivery_date, "Packed", line_discount,
+                ),
+            )
+            log_stock(db, product["p_id"], product["p_name"], -qty, "Bill %s" % orderno)
+        db.execute(
+            "INSERT INTO deliveries (id, orderno, c_name, address, delivery_date, status) VALUES (?,?,?,?,?,?)",
+            (_next_id(db, "deliveries", "id", "D-", 3), orderno, c_name, None, delivery_date, "Out for delivery"),
+        )
+        math = _invoice_math_lines([(p["sprice"], q, discount if i == 0 else 0.0) for i, (p, q) in enumerate(lines)])
+        db.execute(
+            "INSERT INTO payments (c_name, orderno, amount, method, pay_date, note) VALUES (?,?,?,?,?,?)",
+            (c_name, orderno, math["taxable"], method, order_date, "Billing %s" % orderno),
+        )
+        db.commit()
+        log_activity(db, "billing", "Bill %s for %s (%d items, %s incl. GST, %s)" % (orderno, c_name, len(lines), _rs(math["total"]), method))
+        db.commit()
+        flash("Bill %s ban gaya. Total %s (%s)." % (orderno, _rs(math["total"]), method))
+        return redirect(url_for("invoice_view", orderno=orderno))
+    products = db.execute("SELECT p_id, p_name, qty, sprice FROM products ORDER BY p_name").fetchall()
+    prod_json = json.dumps([
+        {"id": p["p_id"], "name": p["p_name"], "stock": p["qty"], "price": p["sprice"]}
+        for p in products
+    ])
+    cust_names = db.execute(
+        "SELECT name AS c_name FROM customers "
+        "UNION SELECT c_name FROM customer_orders ORDER BY c_name"
+    ).fetchall()
+    cust_opts = "".join('<option value="%s">' % _esc(n[0]) for n in cust_names)
+    body = """
+<h2>Billing</h2>
+<p class="hint">Mall counter jaisa bill — pehle customer ka naam + phone, phir products scan ya search karke cart mein jodein, phir Generate Bill dabayein. GST invoice turant ban jayega.</p>
+<form method="post" action="/billing" id="billForm">
+<div class="panel"><h3>1. Customer</h3>
+  <div class="form-grid">
+    <div class="field"><label>Customer Name</label><input name="c_name" id="billCustName" list="billCustomerList" placeholder="e.g. Rahul Verma" required></div>
+    <div class="field"><label>Phone</label><input name="phone_no" id="billCustPhone" placeholder="e.g. 98765 43210" inputmode="tel"></div>
+  </div>
+  <datalist id="billCustomerList">__BILL_CUST_OPTS__</datalist>
+</div>
+<div class="panel"><h3>2. Add Products</h3>
+  <div class="form-grid">
+    <div class="field prod-field"><label>Search Product</label><input id="billSearch" placeholder="Naam ya code type karein…" autocomplete="off"><div id="billSuggest" class="prod-suggest" style="display:none"></div><div id="billHint" class="hint"></div></div>
+    <div class="field"><label>Scan Barcode</label><div><button type="button" class="btn btn-small" data-scan-open>Scan Barcode</button></div><div id="scanBillNote" class="hint"></div></div>
+  </div>
+  <table><tr><th>Product</th><th class='num'>Price</th><th class='num'>Qty</th><th class='num'>Line Total</th><th></th></tr><tbody id="billCartBody"></tbody></table>
+  <p class="hint" id="billEmptyHint">Cart khaali hai — product search ya scan karke jodein.</p>
+</div>
+<div class="panel"><h3>3. Bill Summary</h3>
+  <dl class="kv">
+    <dt>Subtotal</dt><dd id="billSubtotal">₹0.00</dd>
+    <dt>Taxable value</dt><dd id="billTaxable">₹0.00</dd>
+    <dt>CGST @ 9%</dt><dd id="billCgst">₹0.00</dd>
+    <dt>SGST @ 9%</dt><dd id="billSgst">₹0.00</dd>
+    <dt><b>Total (incl. GST)</b></dt><dd><b id="billTotal">₹0.00</b></dd>
+  </dl>
+  <div class="form-grid">
+    <div class="field"><label>Discount (₹)</label><input name="discount" id="billDiscount" type="number" step="0.01" min="0" value="0"></div>
+    <div class="field"><label>Payment Method</label><select name="method"><option>Cash</option><option>UPI</option><option>Card</option></select></div>
+  </div>
+  <div id="billFormError" class="hint" style="color:#b42318;font-weight:600"></div>
+  <button type="submit">Generate Bill</button>
+</div>
+</form>
+__SCAN_UI__
+<script>
+(function () {
+  var PRODS = __BILL_PROD_JSON__;
+  var cart = {};
+  var searchInput = document.getElementById('billSearch');
+  var list = document.getElementById('billSuggest');
+  var hint = document.getElementById('billHint');
+  var cartBody = document.getElementById('billCartBody');
+  var emptyHint = document.getElementById('billEmptyHint');
+  var discountInput = document.getElementById('billDiscount');
+  var formError = document.getElementById('billFormError');
+  var custName = document.getElementById('billCustName');
+  var form = document.getElementById('billForm');
+  if (!searchInput || !cartBody || !form) return;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
+  function rs(n) { return '₹' + Number(n).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+  function round2(n) { return Math.round(n * 100) / 100; }
+  function totals() {
+    var subtotal = 0, count = 0;
+    Object.keys(cart).forEach(function (code) { var l = cart[code]; subtotal += l.price * l.qty; count += l.qty; });
+    subtotal = round2(subtotal);
+    var discount = parseFloat(discountInput ? discountInput.value : '0') || 0;
+    if (discount < 0) discount = 0;
+    if (discount > subtotal) discount = subtotal;
+    var taxable = round2(Math.max(subtotal - discount, 0));
+    var cgst = round2(taxable * 0.09);
+    var sgst = round2(taxable * 0.09);
+    var total = round2(taxable + cgst + sgst);
+    function set(id, v) { var el = document.getElementById(id); if (el) el.textContent = rs(v); }
+    set('billSubtotal', subtotal); set('billTaxable', taxable);
+    set('billCgst', cgst); set('billSgst', sgst); set('billTotal', total);
+    if (emptyHint) emptyHint.style.display = count ? 'none' : '';
+    return { subtotal: subtotal, discount: discount, taxable: taxable, total: total, count: count };
+  }
+  function renderCart() {
+    var codes = Object.keys(cart);
+    if (!codes.length) { cartBody.innerHTML = ''; totals(); return; }
+    cartBody.innerHTML = codes.map(function (code) {
+      var l = cart[code];
+      return '<tr><td>' + esc(l.name) + '<br><span class="muted">' + esc(l.id) + '</span>' +
+        '<input type="hidden" name="p_id" value="' + esc(l.id) + '">' +
+        '<input type="hidden" name="qty" value="' + l.qty + '"></td>' +
+        '<td class="num">' + rs(l.price) + '</td>' +
+        '<td class="num"><span class="bill-qty"><button type="button" class="btn-small" data-dec="' + esc(l.id) + '" aria-label="Decrease quantity">&minus;</button>' +
+        '<span class="qty-val">' + l.qty + '</span>' +
+        '<button type="button" class="btn-small" data-inc="' + esc(l.id) + '" aria-label="Increase quantity">+</button></span></td>' +
+        '<td class="num">' + rs(round2(l.price * l.qty)) + '</td>' +
+        '<td><button type="button" class="btn-small btn-danger" data-del="' + esc(l.id) + '">Remove</button></td></tr>';
+    }).join('');
+    totals();
+  }
+  function addToCart(p) {
+    var price = parseFloat(p.price);
+    var stock = parseInt(p.stock, 10);
+    if (isNaN(price) || !p.code || !p.name) return;
+    if (isNaN(stock)) stock = 0;
+    var line = cart[p.code];
+    if (line) {
+      if (line.qty + 1 > stock) { if (hint) hint.textContent = 'Stock kam hai — ' + p.name + ' ke sirf ' + stock + ' bache hain.'; return; }
+      line.qty += 1;
+    } else {
+      if (stock < 1) { if (hint) hint.textContent = p.name + ' out of stock hai.'; return; }
+      cart[p.code] = { id: p.code, name: p.name, price: price, stock: stock, qty: 1 };
+    }
+    if (hint) hint.textContent = '';
+    renderCart();
+  }
+  window.__billingAddProduct = function (p) {
+    addToCart(p);
+    var note = document.getElementById('scanBillNote');
+    if (note) note.innerHTML = '<b>' + esc(p.name) + '</b> cart mein jud gaya.';
+  };
+  function hideSuggest() { list.style.display = 'none'; list.innerHTML = ''; }
+  function renderSuggest(q) {
+    q = (q || '').trim().toLowerCase();
+    if (!q) { hideSuggest(); return; }
+    var matches = PRODS.filter(function (p) {
+      return p.name.toLowerCase().indexOf(q) !== -1 || p.id.toLowerCase().indexOf(q) !== -1;
+    }).slice(0, 8);
+    if (!matches.length) {
+      list.innerHTML = '<div class="no-match">No product found — naam ya code dobara check karein.</div>';
+      list.style.display = 'block';
+      return;
+    }
+    list.innerHTML = matches.map(function (p) {
+      return '<button type="button" data-id="' + esc(p.id) + '" data-name="' + esc(p.name) + '" data-price="' + p.price + '" data-stock="' + p.stock + '">' + esc(p.name) + ' <span class="muted">(stock ' + p.stock + ')</span></button>';
+    }).join('');
+    list.style.display = 'block';
+  }
+  searchInput.addEventListener('input', function () { renderSuggest(searchInput.value); });
+  list.addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-id]');
+    if (!b) return;
+    addToCart({ code: b.getAttribute('data-id'), name: b.getAttribute('data-name'), price: b.getAttribute('data-price'), stock: b.getAttribute('data-stock') });
+    searchInput.value = '';
+    hideSuggest();
+    searchInput.focus();
+  });
+  searchInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { hideSuggest(); return; }
+    if (e.key === 'Enter') {
+      var first = list.querySelector('button[data-id]');
+      if (first && list.style.display !== 'none') { e.preventDefault(); first.click(); }
+    }
+  });
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('#billSuggest') && e.target !== searchInput) { hideSuggest(); }
+  });
+  cartBody.addEventListener('click', function (e) {
+    var inc = e.target.closest('button[data-inc]');
+    var dec = e.target.closest('button[data-dec]');
+    var del = e.target.closest('button[data-del]');
+    var code = inc ? inc.getAttribute('data-inc') : dec ? dec.getAttribute('data-dec') : del ? del.getAttribute('data-del') : null;
+    if (!code || !cart[code]) return;
+    if (inc) {
+      if (cart[code].qty + 1 > cart[code].stock) { if (hint) hint.textContent = 'Stock kam hai — ' + cart[code].name + ' ke sirf ' + cart[code].stock + ' bache hain.'; return; }
+      cart[code].qty += 1;
+    } else if (dec) {
+      cart[code].qty -= 1;
+      if (cart[code].qty < 1) delete cart[code];
+    } else if (del) {
+      delete cart[code];
+    }
+    renderCart();
+  });
+  if (discountInput) discountInput.addEventListener('input', function () { totals(); });
+  form.addEventListener('submit', function (e) {
+    var t = totals();
+    if (!custName || !custName.value.trim()) {
+      e.preventDefault();
+      if (formError) formError.textContent = 'Customer ka naam bharna zaroori hai.';
+      if (custName) custName.focus();
+      return;
+    }
+    if (!t.count) {
+      e.preventDefault();
+      if (formError) formError.textContent = 'Bill khaali hai — pehle koi product scan ya search karke jodein.';
+      searchInput.focus();
+      return;
+    }
+    if (formError) formError.textContent = '';
+  });
+  totals();
+})();
+</script>
+"""
+    body = body.replace("__BILL_CUST_OPTS__", cust_opts)
+    body = body.replace("__SCAN_UI__", scan_ui("billing"))
+    body = body.replace("__BILL_PROD_JSON__", prod_json)
+    return page("Billing", body, active="billing")
+
+
+# ---------------------------------------------------------------------------
 # Routes - Supplier Orders (tbl_sorder)
 # ---------------------------------------------------------------------------
 @app.route("/supplier-orders")
@@ -4249,11 +4626,17 @@ def search():
 # Enterprise routes - Invoices (GST billing)
 # ---------------------------------------------------------------------------
 def _invoice_data(db, orderno):
-    order = db.execute("SELECT * FROM customer_orders WHERE orderno=?", (orderno,)).fetchone()
-    if order is None:
+    # One bill = one orderno, one customer_orders row per product line.
+    # A single-product order has exactly one row, so its math and layout
+    # are identical to before.
+    rows = db.execute(
+        "SELECT * FROM customer_orders WHERE orderno=? ORDER BY id", (orderno,)
+    ).fetchall()
+    if not rows:
         return None
-    math = _invoice_math(order["price"], order["qty"], order["discount"] or 0)
-    return {"order": order, "math": math, "inv_no": _invoice_no(orderno, order["order_date"])}
+    order = rows[0]
+    math = _invoice_math_lines([(r["price"], r["qty"], r["discount"] or 0) for r in rows])
+    return {"order": order, "lines": rows, "math": math, "inv_no": _invoice_no(orderno, order["order_date"])}
 
 
 def _invoice_html(data, upi_id="", shop_name=""):
@@ -4275,9 +4658,20 @@ def _invoice_html(data, upi_id="", shop_name=""):
             "__UPI_LINK_TXT__", _esc(upi_link))
     else:
         qr_block = '<p class="muted">Pay via UPI — <a href="/settings">add your UPI ID in Settings</a> to show a payment QR code on invoices.</p>'
-    wa_text = urllib.parse.quote(
-        "Invoice %s | %s | %s x %d = %s (incl. GST). Thank you for shopping with us!"
-        % (data["inv_no"], o["c_name"], o["p_name"], o["qty"], _rs(m["total"]))
+    if len(data["lines"]) == 1:
+        wa_text = urllib.parse.quote(
+            "Invoice %s | %s | %s x %d = %s (incl. GST). Thank you for shopping with us!"
+            % (data["inv_no"], o["c_name"], o["p_name"], o["qty"], _rs(m["total"]))
+        )
+    else:
+        wa_text = urllib.parse.quote(
+            "Invoice %s | %s | %d items = %s (incl. GST). Thank you for shopping with us!"
+            % (data["inv_no"], o["c_name"], len(data["lines"]), _rs(m["total"]))
+        )
+    rows_html = "".join(
+        "<tr><td>%s</td><td class='num'>%s</td><td class='num'>%d</td><td class='num'>%s</td></tr>"
+        % (_esc(r["p_name"]), _rs(r["price"]), r["qty"], _rs(r["price"] * r["qty"]))
+        for r in data["lines"]
     )
     tpl = """
 <div class="panel">
@@ -4291,7 +4685,7 @@ def _invoice_html(data, upi_id="", shop_name=""):
     <dt>Order</dt><dd>__ORDERNO__ &middot; ordered __ORDER_DATE__ &middot; delivery __DELIVERY_DATE__ &middot; __STATUS__</dd>
   </dl>
   <table style="margin-top:16px"><tr><th>Item</th><th class='num'>Unit Price</th><th class='num'>Qty</th><th class='num'>Amount</th></tr>
-  <tr><td>__P_NAME__</td><td class='num'>__PRICE__</td><td class='num'>__QTY__</td><td class='num'>__SUBTOTAL__</td></tr></table>
+  __ROWS__</table>
   <dl class="kv" style="margin-top:16px">
     <dt>Subtotal</dt><dd>__SUBTOTAL__</dd>
     <dt>Discount</dt><dd>&minus; __DISCOUNT__</dd>
@@ -4320,9 +4714,7 @@ def _invoice_html(data, upi_id="", shop_name=""):
             .replace("__ORDER_DATE__", _fmt_date(o["order_date"]))
             .replace("__DELIVERY_DATE__", _fmt_date(o["delivery_date"]))
             .replace("__STATUS__", _esc(o["status"]))
-            .replace("__P_NAME__", _esc(o["p_name"]))
-            .replace("__PRICE__", _rs(o["price"]))
-            .replace("__QTY__", str(o["qty"]))
+            .replace("__ROWS__", rows_html)
             .replace("__SUBTOTAL__", _rs(m["subtotal"]))
             .replace("__DISCOUNT__", _rs(m["discount"]))
             .replace("__TAXABLE__", _rs(m["taxable"]))
