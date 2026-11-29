@@ -19,7 +19,7 @@ import time
 import unittest
 
 WORK = tempfile.mkdtemp(prefix="regr-test-")
-APP_SRC = os.path.expanduser("~/workspace/sales-products1000/app.py")
+APP_SRC = os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web/app.py")
 shutil.copy(APP_SRC, os.path.join(WORK, "app.py"))
 sys.path.insert(
     0, os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web")
@@ -84,9 +84,9 @@ def first_orderno():
 
 
 class RouteInventoryTests(unittest.TestCase):
-    def test_route_count_60(self):
+    def test_route_count_61(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 60)
+        self.assertEqual(len(rules), 61)
 
     def test_no_duplicate_rules(self):
         seen = set()

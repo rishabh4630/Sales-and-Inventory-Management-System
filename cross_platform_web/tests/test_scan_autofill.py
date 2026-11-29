@@ -24,7 +24,7 @@ import unittest
 from unittest import mock
 
 WORK = tempfile.mkdtemp(prefix="scanfill-test-")
-APP_SRC = os.path.expanduser("~/workspace/sales-products1000/app.py")
+APP_SRC = os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web/app.py")
 shutil.copy(APP_SRC, os.path.join(WORK, "app.py"))
 sys.path.insert(
     0, os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web")

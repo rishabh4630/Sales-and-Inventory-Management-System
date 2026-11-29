@@ -16,7 +16,7 @@ from unittest import mock
 
 WORK = tempfile.mkdtemp(prefix="off-test-")
 shutil.copy(
-    os.path.expanduser("~/workspace/sales-products1000/app.py"),
+    os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web/app.py"),
     os.path.join(WORK, "app.py"),
 )
 sys.path.insert(
@@ -233,7 +233,7 @@ class OffRouteTests(unittest.TestCase):
 
     def test_route_count(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 60)
+        self.assertEqual(len(rules), 61)
 
 
 if __name__ == "__main__":

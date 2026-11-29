@@ -15,9 +15,9 @@ import unittest
 from datetime import date, timedelta
 
 WORK = tempfile.mkdtemp(prefix="prod1000-test-")
-APP_SRC = os.path.expanduser("~/workspace/sales-products1000/app.py")
+APP_SRC = os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web/app.py")
 OLD_APP_SRC = os.path.expanduser(
-    "~/workspace/sales-inventory-web-src/cross_platform_web/app.py")
+    "~/workspace/sales-inventory-web-src/premium-preview/app-pos.py")
 shutil.copy(APP_SRC, os.path.join(WORK, "app.py"))
 sys.path.insert(
     0, os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web")

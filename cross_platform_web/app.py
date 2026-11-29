@@ -3652,11 +3652,17 @@ def delete_category(cat_id):
 # Add Product. Modes: 'products' (stock form), 'orders' (select for the
 # order), 'billing' (add to cart), 'addproduct' (fill the Add Product
 # form in place, no navigation). The on-screen JsBarcode encodes p_id.
+# On a not-found scan (except 'addproduct', which fills the page form)
+# the modal shows an inline quick-add form -- name, price, stock,
+# category, expiry -- saved via POST /api/product/quick-add, so the
+# product is added without leaving the page; in Billing it goes
+# straight into the cart and the modal stays open for the next scan.
 # ---------------------------------------------------------------------------
 SCAN_SCRIPT = """
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 <script>
 window.__scanSuppliers = __SUPPLIERS_JSON__;
+window.__scanCategories = __CATEGORIES_JSON__;
 (function () {
   var modal = document.getElementById('scanModal');
   if (!modal) return;
@@ -3765,19 +3771,41 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
       if (offBtn) { offBtn.addEventListener('click', function () { lookupOnlineAdd(code, gtin, gs1Expiry); }); }
       return;
     }
-    resultEl.innerHTML = '<div class="scan-notfound">Code <b>' + esc(code) + '</b> ka koi product nahi mila.<br><br>' +
-      '<button type="button" class="btn btn-small" id="scanOffBtn">Online se dhoondho</button> ' +
-      '<a class="btn btn-small" href="' + addUrl + '">+ Add Product (barcode pehle se bhara hoga)</a>' +
+    // Inline quick-add: the product can be added RIGHT HERE, without
+    // leaving the page (the old "+ Add Product" link stays below as a
+    // fallback). The scanned barcode is saved with the product, so the
+    // next scan of this barcode finds it at once.
+    var cats = window.__scanCategories || [];
+    var catOpts = cats.map(function (c) {
+      return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>';
+    }).join('');
+    resultEl.innerHTML = '<div class="scan-notfound">Code <b>' + esc(code) + '</b> ka koi product nahi mila.<br>' +
+      '<div class="scan-quickadd"><h4 style="margin:10px 0 4px">Naya product yahin jodein</h4>' +
+      '<div class="field"><label>Product Name</label><input id="qaName" placeholder="e.g. Parle-G Biscuit" autocomplete="off"></div>' +
+      '<div class="field"><label>Selling Price (&#8377;)</label><input id="qaPrice" type="number" step="0.01" min="0" placeholder="e.g. 10"></div>' +
+      '<div class="field"><label>Opening Stock</label><input id="qaQty" type="number" min="0" value="1"></div>' +
+      '<div class="field"><label>Category</label><select id="qaCat">' + catOpts + '</select></div>' +
+      '<div class="field"><label>Expiry Date</label><input id="qaExpiry" type="date"' + (gs1Expiry ? ' value="' + esc(gs1Expiry) + '"' : '') + '></div>' +
+      '<div id="qaError" class="scan-error" role="alert"></div>' +
+      '<div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn btn-small" id="qaSaveBtn">Add Product</button>' +
+      '<button type="button" class="btn btn-small btn-ghost" id="qaScanAgainBtn">Agla scan karein</button></div>' +
+      '<p class="hint" style="margin:8px 0 0">Barcode <b>' + esc(addCode) + '</b> is product ke saath save ho jayega — agli baar scan karte hi mil jayega.</p></div>' +
+      '<div style="margin-top:10px"><button type="button" class="btn btn-small" id="scanOffBtn">Online se dhoondho</button> ' +
+      '<a class="btn btn-small btn-ghost" href="' + addUrl + '">+ Add Product page par jayein</a></div>' +
       '<div id="scanOffResult" style="margin-top:10px"></div></div>';
+    var qaSave = document.getElementById('qaSaveBtn');
+    if (qaSave) { qaSave.addEventListener('click', function () { submitQuickAdd(addCode); }); }
+    var qaAgain = document.getElementById('qaScanAgainBtn');
+    if (qaAgain) { qaAgain.addEventListener('click', function () { startScanner(); }); }
     var offBtn2 = document.getElementById('scanOffBtn');
-    if (offBtn2) { offBtn2.addEventListener('click', function () { lookupOnline(code, gtin, gs1Expiry); }); }
+    if (offBtn2) { offBtn2.addEventListener('click', function () { lookupOnlineQuick(code, gtin, gs1Expiry); }); }
     if (mode === 'orders') {
       var note = document.getElementById('scanOrderNote');
-      if (note) { note.innerHTML = 'Product nahi mila: <b>' + esc(code) + '</b> — <a href="' + addUrl + '">Add Product</a> se pehle jodein.'; }
+      if (note) { note.innerHTML = 'Product nahi mila: <b>' + esc(code) + '</b> — scanner mein upar form se yahin jod lein.'; }
     }
     if (mode === 'billing') {
       var bnote = document.getElementById('scanBillNote');
-      if (bnote) { bnote.innerHTML = 'Product nahi mila: <b>' + esc(code) + '</b> — <a href="' + addUrl + '">Add Product</a> se pehle jodein.'; }
+      if (bnote) { bnote.innerHTML = 'Product nahi mila: <b>' + esc(code) + '</b> — scanner mein upar form se yahin jod lein.'; }
     }
   }
   function fillAddForm(vals) {
@@ -3836,7 +3864,11 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
       })
       .catch(function () { box.innerHTML = '<span class="scan-error">Online lookup nahi ho paya (internet check karein) — naam manually type karke Add Product se jodein.</span>'; });
   }
-  function lookupOnline(code, gtin, gs1Expiry) {
+  function lookupOnlineQuick(code, gtin, gs1Expiry) {
+    // OFF lookup for the inline quick-add form: a found name goes
+    // straight into the form's Name field (no navigation). If that
+    // name already exists in the shop, offer Edit instead of a
+    // duplicate -- same guard as the Add Product flow.
     var box = document.getElementById('scanOffResult');
     if (!box) return;
     // OFF needs a plain GTIN/EAN, not the whole GS1 element string.
@@ -3845,20 +3877,87 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
     fetch('/api/product/openfoodfacts?code=' + encodeURIComponent(offCode))
       .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
       .then(function (res) {
-        if (res.status === 200 && res.body.found) {
-          var p = res.body;
-          var prefill = '/products?new_code=' + encodeURIComponent(offCode) + '&new_name=' + encodeURIComponent(p.name) +
-            (gs1Expiry ? '&new_expiry=' + encodeURIComponent(gs1Expiry) : '');
-          var img = p.image ? '<img src="' + esc(p.image) + '" alt="" style="max-width:120px;max-height:120px;border-radius:8px;display:block;margin-bottom:6px">' : '';
-          box.innerHTML = '<div class="scan-found">' + img + '<b>' + esc(p.name) + '</b>' +
-            (p.brand ? '<br><span class="muted">' + esc(p.brand) + '</span>' : '') +
-            (p.category ? '<br><span class="muted">' + esc(p.category) + '</span>' : '') +
-            '<br><a class="btn btn-small" href="' + prefill + '">+ Add Product (naam pehle se bhara hoga)</a></div>';
-        } else {
-          box.innerHTML = '<span class="scan-error">Online bhi nahi mila — naam manually type karke Add Product se jodein.</span>';
+        if (!(res.status === 200 && res.body.found)) {
+          box.innerHTML = '<span class="scan-error">Online bhi nahi mila — naam manually type karein.</span>';
+          return;
         }
+        var p = res.body;
+        fetch('/api/product/by-code?code=' + encodeURIComponent(p.name))
+          .then(function (r) { return r.json(); })
+          .then(function (bj) {
+            if (bj && bj.found) {
+              box.innerHTML = '<div class="scan-found"><b>' + esc(bj.name) + '</b> <span class="muted">(' + esc(bj.code) + ')</span><br>' +
+                '<span>Is naam ka product pehle se hai — barcode usi se jodne ke liye Edit karein.</span><br>' +
+                '<p style="margin:10px 0 0"><a class="btn btn-small" href="/products/edit/' + esc(bj.code) + '">Edit Product</a></p></div>';
+              return;
+            }
+            var nameEl = document.getElementById('qaName');
+            if (nameEl) { nameEl.value = p.name; }
+            var img = p.image ? '<img src="' + esc(p.image) + '" alt="" style="max-width:120px;max-height:120px;border-radius:8px;display:block;margin-bottom:6px">' : '';
+            box.innerHTML = '<div class="scan-found">' + img + '<b>' + esc(p.name) + '</b>' +
+              (p.brand ? '<br><span class="muted">' + esc(p.brand) + '</span>' : '') +
+              '<br><span class="muted">Naam upar form mein bhar diya — price bharein aur Add Product dabayein.</span></div>';
+          })
+          .catch(function () {
+            var nameEl2 = document.getElementById('qaName');
+            if (nameEl2) { nameEl2.value = p.name; }
+            box.innerHTML = '<div class="scan-found"><b>' + esc(p.name) + '</b><br><span class="muted">Naam form mein bhar diya.</span></div>';
+          });
       })
-      .catch(function () { box.innerHTML = '<span class="scan-error">Online lookup nahi ho paya (internet check karein) — naam manually type karke Add Product se jodein.</span>'; });
+      .catch(function () { box.innerHTML = '<span class="scan-error">Online lookup nahi ho paya (internet check karein) — naam manually type karein.</span>'; });
+  }
+  function submitQuickAdd(barcode) {
+    var errEl = document.getElementById('qaError');
+    var nameEl = document.getElementById('qaName');
+    var priceEl = document.getElementById('qaPrice');
+    var qtyEl = document.getElementById('qaQty');
+    var catEl = document.getElementById('qaCat');
+    var expEl = document.getElementById('qaExpiry');
+    if (!nameEl || !priceEl || !qtyEl || !catEl) return;
+    var name = (nameEl.value || '').trim();
+    var price = parseFloat(priceEl.value);
+    var qty = parseInt(qtyEl.value, 10);
+    if (!name) { if (errEl) errEl.textContent = 'Product ka naam bharna zaroori hai.'; nameEl.focus(); return; }
+    if (isNaN(price) || price < 0) { if (errEl) errEl.textContent = 'Selling price 0 ya usse zyada hona chahiye.'; priceEl.focus(); return; }
+    if (isNaN(qty) || qty < 0) { if (errEl) errEl.textContent = 'Stock 0 ya usse zyada hona chahiye.'; qtyEl.focus(); return; }
+    var saveBtn = document.getElementById('qaSaveBtn');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Add ho raha hai...'; }
+    if (errEl) errEl.textContent = '';
+    fetch('/api/product/quick-add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, barcode: barcode, sprice: price, qty: qty, cat_id: catEl.value, expiry_date: (expEl && expEl.value) || '' })
+    })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+      .then(function (res) {
+        if (res.status === 201 && res.body.created) { quickAddDone(res.body); return; }
+        if (errEl) errEl.textContent = (res.body && res.body.error) || 'Add nahi ho paya — dobara try karein.';
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Add Product'; }
+      })
+      .catch(function () {
+        if (errEl) errEl.textContent = 'Server se jawab nahi mila — dobara try karein.';
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Add Product'; }
+      });
+  }
+  function quickAddDone(p) {
+    // p is in by-code shape. Billing: straight into the cart and the
+    // modal STAYS OPEN for the next scan. Other modes: re-run the
+    // normal found path (orders fills the select + closes, products
+    // shows the stock form).
+    if (mode === 'billing') {
+      if (typeof window.__billingAddProduct === 'function') { window.__billingAddProduct(p); }
+      resultEl.innerHTML = '<div class="scan-found"><b>' + esc(p.name) + '</b> add ho gaya aur cart mein jud gaya.<br>' +
+        '<span class="muted">Price: ' + esc(p.price_display || '') + ' &nbsp;·&nbsp; Stock: <b>' + esc(p.stock) + '</b></span><br>' +
+        '<div style="display:flex;gap:8px;margin-top:10px"><button type="button" class="btn btn-small" id="qaNextBtn">Agla scan karein</button>' +
+        '<button type="button" class="btn btn-small btn-ghost" id="qaCloseBtn">Close</button></div></div>';
+      var nextBtn = document.getElementById('qaNextBtn');
+      if (nextBtn) { nextBtn.addEventListener('click', function () { startScanner(); }); }
+      var closeBtn = document.getElementById('qaCloseBtn');
+      if (closeBtn) { closeBtn.addEventListener('click', function () { closeScanner(false); }); }
+      return;
+    }
+    setStatus('Product add ho gaya: ' + p.name);
+    lookup(p.barcode || p.code);
   }
   function stopScanner() {
     if (scanner && scanning) {
@@ -3980,11 +4079,13 @@ PIN_SCRIPT = """
 """
 
 
-def scan_ui(mode, suppliers_json="[]"):
+def scan_ui(mode, suppliers_json="[]", categories_json="[]"):
     """Scanner modal + scripts for one page (mode 'products', 'orders',
     'billing' or 'addproduct').
 
     Included ONLY in the Products, New Sale and Billing page bodies.
+    categories_json is [{id, name}] for the inline quick-add form's
+    category dropdown on a not-found scan.
     """
     return (
         '<div class="scan-modal" id="scanModal" data-scan-mode="' + mode + '">'
@@ -4001,7 +4102,7 @@ def scan_ui(mode, suppliers_json="[]"):
         '<button type="button" class="btn-small" id="scanLookupBtn">Lookup</button></div></div>'
         '<div id="scanResult"></div>'
         '</div></div>'
-        + SCAN_SCRIPT.replace("__SUPPLIERS_JSON__", suppliers_json)
+        + SCAN_SCRIPT.replace("__SUPPLIERS_JSON__", suppliers_json).replace("__CATEGORIES_JSON__", categories_json)
     )
 
 
@@ -4214,7 +4315,8 @@ def products():
         _options(mesures, "mesure_name", "mesure_name"),
         _options(suppliers, "s_name", "s_name"),
         _esc(new_expiry),
-        scan_ui("products", json.dumps([s["s_name"] for s in suppliers])),
+        scan_ui("products", json.dumps([s["s_name"] for s in suppliers]),
+                json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])),
     )
     return page("Products", body, active="products")
 
@@ -4654,6 +4756,8 @@ def orders():
     cust_opts = "".join(
         '<option value="%s">' % _esc(n[0]) for n in cust_names
     )
+    # Categories for the scan modal's inline quick-add form.
+    cats = db.execute("SELECT cat_id, cat_name FROM categories ORDER BY cat_name").fetchall()
     body = """
 <h2>Customer Orders</h2>
 <p class="hint">Sales orders — placing one reduces stock automatically and creates a delivery. Click a row for details.</p>
@@ -4737,7 +4841,7 @@ def orders():
   <a class="btn btn-small" href="/products">+ New Product</a></span>
 </div><table><tr><th>Order</th><th>Customer</th><th>Product</th><th>Price</th><th class='num'>Qty</th><th class='num'>Discount</th><th class='num'>Total</th><th>Ordered</th><th>Delivery</th><th>Status</th><th></th></tr>%s</table></div>
 %s
-""" % (cust_opts, body_rows if body_rows else "<tr><td colspan='11' class='muted'>No orders yet.</td></tr>", scan_ui("orders"))
+""" % (cust_opts, body_rows if body_rows else "<tr><td colspan='11' class='muted'>No orders yet.</td></tr>", scan_ui("orders", "[]", json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])))
     body = body.replace("__PROD_JSON__", prod_json)
     body += PIN_SCRIPT
     return page("Customer Orders", body, active="orders")
@@ -4857,6 +4961,8 @@ def billing():
         flash("Bill %s ban gaya. Total %s (%s)." % (orderno, _rs(math["total"]), method))
         return redirect(url_for("invoice_view", orderno=orderno))
     products = db.execute("SELECT p_id, p_name, qty, sprice FROM products ORDER BY p_name").fetchall()
+    # Categories for the scan modal's inline quick-add form.
+    cats = db.execute("SELECT cat_id, cat_name FROM categories ORDER BY cat_name").fetchall()
     prod_json = json.dumps([
         {"id": p["p_id"], "name": p["p_name"], "stock": p["qty"], "price": p["sprice"]}
         for p in products
@@ -5049,7 +5155,7 @@ __SCAN_UI__
 </script>
 """
     body = body.replace("__BILL_CUST_OPTS__", cust_opts)
-    body = body.replace("__SCAN_UI__", scan_ui("billing"))
+    body = body.replace("__SCAN_UI__", scan_ui("billing", "[]", json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])))
     body = body.replace("__BILL_PROD_JSON__", prod_json)
     return page("Billing", body, active="billing")
 
@@ -6085,6 +6191,70 @@ def product_by_code():
         "gs1_expiry": gs1["expiry"],
         "product": product,
     })
+
+
+@app.route("/api/product/quick-add", methods=["POST"])
+@login_required
+def product_quick_add():
+    """Inline quick-add from the scan modal: a scanned barcode that is
+    not in the DB can be added right there, without leaving the page.
+    Same validation as the Add Product form -- name required, price and
+    stock >= 0, a real category, a real date when given, one barcode
+    per product. Cost price is NOT part of the quick form (no source
+    has it) -- it is saved equal to the selling price, like the staff
+    path of the form; an admin can change it later via Edit. Returns
+    the new product in by-code shape, so the modal can show it or add
+    it to the bill cart at once."""
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name", "") or "").strip()
+    barcode = str(data.get("barcode", "") or "").strip() or None
+    cat_id = str(data.get("cat_id", "") or "").strip()
+    expiry = str(data.get("expiry_date", "") or "").strip() or None
+    try:
+        qty = int(data.get("qty", 0))
+        sprice = float(data.get("sprice", 0))
+    except (TypeError, ValueError):
+        return jsonify({"created": False, "error": "Quantity aur price number hone chahiye."}), 400
+    if not name:
+        return jsonify({"created": False, "error": "Product ka naam bharna zaroori hai."}), 400
+    if qty < 0 or sprice < 0:
+        return jsonify({"created": False, "error": "Quantity aur price 0 ya usse zyada hone chahiye."}), 400
+    if expiry:
+        try:
+            date.fromisoformat(expiry)
+        except ValueError:
+            return jsonify({"created": False, "error": "Expiry date galat hai."}), 400
+    db = get_db()
+    cat = db.execute("SELECT cat_name, mesure_name FROM categories WHERE cat_id=?", (cat_id,)).fetchone()
+    if cat is None:
+        return jsonify({"created": False, "error": "Sahi category chunein."}), 400
+    if barcode and db.execute("SELECT 1 FROM products WHERE barcode=?", (barcode,)).fetchone():
+        return jsonify({"created": False, "error": "Is barcode ka product pehle se hai.", "duplicate": True}), 409
+    p_id = _next_id(db, "products", "p_id", "P", 3)
+    mesure = cat["mesure_name"] or "Piece"
+    db.execute(
+        "INSERT INTO products (p_id, p_name, cat_id, cat_name, qty, mesure, price, sprice, p_desc, supplier, expiry_date, barcode)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (p_id, name, cat_id, cat["cat_name"], qty, mesure, sprice, sprice, None, None, expiry, barcode),
+    )
+    db.commit()
+    log_activity(db, "product", "Quick-add %s (%s), stock %d" % (name, p_id, qty))
+    log_stock(db, p_id, name, qty, "Quick-add from scanner")
+    db.commit()
+    return jsonify({
+        "created": True,
+        "code": p_id,
+        "name": name,
+        "category": cat["cat_name"],
+        "stock": qty,
+        "unit": mesure,
+        "price": sprice,
+        "price_display": _rs(sprice),
+        "supplier": None,
+        "expiry": expiry,
+        "barcode": barcode,
+        "product": {"name": name, "code": p_id, "price": sprice, "stock": qty},
+    }), 201
 
 
 # ---------------------------------------------------------------------------

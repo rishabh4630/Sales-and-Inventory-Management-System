@@ -21,7 +21,7 @@ import time
 import unittest
 
 WORK = tempfile.mkdtemp(prefix="billing-test-")
-APP_SRC = os.path.expanduser("~/workspace/sales-pos/app.py")
+APP_SRC = os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web/app.py")
 shutil.copy(APP_SRC, os.path.join(WORK, "app.py"))
 sys.path.insert(
     0, os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web")
@@ -120,7 +120,7 @@ def post_bill(c, lines, name="Bill Test", phone="98765 43210", discount="0", met
 class BillingRouteTests(unittest.TestCase):
     def test_route_inventory_has_billing(self):
         rules = [str(r) for r in appmod.app.url_map.iter_rules()]
-        self.assertEqual(len(rules), 60, "60 url_map rules expected (59 base + /billing)")
+        self.assertEqual(len(rules), 61, "61 url_map rules expected (60 base + /billing)")
         self.assertIn("/billing", rules)
         endpoints = {r.endpoint for r in appmod.app.url_map.iter_rules()}
         self.assertIn("billing", endpoints)
