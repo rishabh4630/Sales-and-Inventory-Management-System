@@ -39,10 +39,14 @@ import html
 import io
 import json
 import os
+import re
+import random
 import shutil
+import struct
 import urllib.parse
 import secrets
 import sqlite3
+import zlib
 from datetime import date, timedelta
 from functools import wraps
 
@@ -185,6 +189,44 @@ def init_db(seed=True):
             method TEXT,
             pay_date TEXT,
             note TEXT
+        );
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        );
+        CREATE TABLE IF NOT EXISTS returns (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            orderno TEXT NOT NULL,
+            p_name TEXT NOT NULL,
+            qty INTEGER NOT NULL,
+            reason TEXT,
+            refund REAL NOT NULL DEFAULT 0,
+            return_date TEXT NOT NULL,
+            by_name TEXT
+        );
+        CREATE TABLE IF NOT EXISTS expenses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            exp_date TEXT NOT NULL,
+            category TEXT NOT NULL,
+            amount REAL NOT NULL DEFAULT 0,
+            note TEXT,
+            by_name TEXT
+        );
+        CREATE TABLE IF NOT EXISTS audit_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            started_on TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            by_name TEXT,
+            note TEXT
+        );
+        CREATE TABLE IF NOT EXISTS audit_counts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id INTEGER NOT NULL,
+            p_id TEXT NOT NULL,
+            p_name TEXT NOT NULL,
+            system_qty INTEGER NOT NULL DEFAULT 0,
+            counted_qty INTEGER,
+            counted_on TEXT
         );
         """
     )
@@ -337,11 +379,517 @@ def log_stock(db, p_id, p_name, change, reason=""):
         pass
 
 
+def get_setting(db, key, default=""):
+    """Shop settings (key/value) -- e.g. UPI ID for the payment QR."""
+    try:
+        row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row["value"] if row and row["value"] is not None else default
+    except Exception:
+        return default
+
+
+def set_setting(db, key, value):
+    db.execute(
+        "INSERT INTO settings (key, value) VALUES (?,?)"
+        " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, value),
+    )
+
+
+_PRICE_LADDER = [9, 15, 19, 25, 29, 39, 49, 59, 69, 79, 89, 99, 119, 129, 149,
+                 179, 199, 229, 249, 279, 299, 349, 399, 449, 499, 549, 599, 649,
+                 699, 799, 899, 999, 1099, 1199, 1299, 1499, 1699, 1799, 1999,
+                 2199, 2499, 2799, 2999, 3499, 3999, 4499, 4999]
+
+# Generated seed catalogue: realistic Indian shop products per category.
+# Each entry is (base name, [variant suffixes]). A variant becomes
+# "Base suffix", except "Pack of N" which becomes "Base (Pack of N)".
+_GEN_POOLS = (
+    {"cat_id": "CT01", "cat_name": "Electronics", "suppliers": ("Gupta Electronics", "Singh Electronics"),
+     "mesure": "Piece", "lo": 49, "hi": 4999, "expiry": None,
+     "bases": [
+        ("LED Bulb", ["5W", "9W", "12W", "15W", "20W"]),
+        ("LED Tube Light", ["18W", "20W", "36W"]),
+        ("Ceiling Fan", ["1200mm", "1400mm", "3-Blade", "4-Blade"]),
+        ("Table Fan", ["High Speed", "400mm", "Oscillating"]),
+        ("Pedestal Fan", ["400mm", "High Speed"]),
+        ("Exhaust Fan", ["150mm", "200mm"]),
+        ("Mobile Charger", ["18W Fast", "25W Fast", "33W Turbo", "65W"]),
+        ("Power Bank", ["10000mAh", "20000mAh", "30000mAh"]),
+        ("Extension Board", ["2m", "3m", "5m", "8m"]),
+        ("Electric Kettle", ["1L", "1.5L", "1.8L"]),
+        ("Mixer Grinder", ["500W 3-Jar", "750W 4-Jar", "1000W"]),
+        ("Iron", ["Dry 1000W", "Steam 2000W"]),
+        ("LED Panel", ["12W Square", "18W Round"]),
+        ("Emergency Light", ["Solar", "Rechargeable"]),
+        ("Torch", ["Rechargeable", "LED 3-Mode"]),
+        ("USB Cable", ["Type-C 1m", "Type-C 2m", "Micro USB 1m"]),
+        ("Earphones", ["Wired", "Bluetooth"]),
+        ("Bluetooth Speaker", ["10W", "16W", "Portable"]),
+        ("Trimmer", ["Men", "Beard"]),
+        ("Hair Dryer", ["1000W", "1800W"]),
+        ("Room Heater", ["Halogen", "Oil-Filled", "Fan"]),
+        ("Water Heater", ["15L", "25L", "Instant 3L"]),
+        ("Induction Cooktop", ["1600W", "2000W"]),
+        ("Wall Clock", ["Analog", "Digital"]),
+        ("Mosquito Bat", ["Rechargeable"]),
+        ("Voltage Stabilizer", ["For AC", "For Fridge"]),
+        ("CFL Bulb", ["15W", "20W"]),
+        ("Door Bell", ["Wireless", "Wired"]),
+        ("Switch Board", ["6A", "16A"]),
+        ("MCB", ["16A", "32A"]),
+        ("Wire Roll", ["1mm 90m", "1.5mm 90m"]),
+        ("Battery", ["AA Pack of 4", "AAA Pack of 4"]),
+        ("LED Strip", ["5m RGB", "10m White"]),
+        ("Table Lamp", ["Study", "Bedside"]),
+        ("Sandwich Maker", ["2-Slice", "4-Slice"]),
+        ("Rice Cooker", ["1L", "1.8L"]),
+        ("UPS", ["600VA", "1100VA"]),
+        ("CCTV Camera", ["Dome", "Bullet"]),
+        ("LED Downlight", ["6W", "9W"]),
+        ("Immersion Rod", ["1000W", "1500W"]),
+        ("Hand Blender", ["450W", "600W"]),
+        ("Juicer", ["400W", "700W"]),
+        ("Water Purifier", ["RO", "UV"]),
+        ("Desert Cooler", ["Standard", "Large"]),
+        ("LED Flood Light", ["50W", "100W"]),
+        ("Solar Lantern", ["Standard"]),
+        ("Rechargeable Fan", ["Standard"]),
+    ]},
+    {"cat_id": "CT02", "cat_name": "Groceries", "suppliers": ("Sharma Traders",),
+     "mesure": "Kg", "lo": 19, "hi": 999, "expiry": (90, 365),
+     "bases": [
+        ("Basmati Rice", ["1kg", "5kg", "10kg"]),
+        ("Sugar", ["1kg", "5kg"]),
+        ("Toor Dal", ["1kg", "2kg", "5kg"]),
+        ("Moong Dal", ["1kg", "2kg"]),
+        ("Chana Dal", ["1kg", "2kg"]),
+        ("Urad Dal", ["1kg", "2kg"]),
+        ("Masoor Dal", ["1kg", "2kg"]),
+        ("Wheat Flour", ["5kg", "10kg"]),
+        ("Maida", ["1kg", "5kg"]),
+        ("Besan", ["1kg", "2kg"]),
+        ("Sona Masoori Rice", ["5kg", "10kg", "25kg"]),
+        ("Mustard Oil", ["1L", "2L", "5L"]),
+        ("Sunflower Oil", ["1L", "5L"]),
+        ("Groundnut Oil", ["1L", "5L"]),
+        ("Ghee", ["500ml", "1L"]),
+        ("Tea Powder", ["250g", "500g", "1kg"]),
+        ("Coffee Powder", ["100g", "200g"]),
+        ("Salt", ["1kg", "2kg"]),
+        ("Rock Salt", ["1kg"]),
+        ("Turmeric Powder", ["100g", "200g", "500g"]),
+        ("Red Chilli Powder", ["100g", "200g"]),
+        ("Coriander Powder", ["100g", "200g"]),
+        ("Garam Masala", ["50g", "100g"]),
+        ("Cumin Seeds", ["100g", "250g"]),
+        ("Mustard Seeds", ["100g"]),
+        ("Black Pepper", ["50g", "100g"]),
+        ("Cardamom", ["50g"]),
+        ("Cloves", ["50g"]),
+        ("Bay Leaf", ["50g"]),
+        ("Poha", ["500g", "1kg"]),
+        ("Suji", ["500g", "1kg"]),
+        ("Sabudana", ["500g", "1kg"]),
+        ("Jaggery", ["500g", "1kg"]),
+        ("Peanuts", ["500g", "1kg"]),
+        ("Almonds", ["250g", "500g"]),
+        ("Cashews", ["250g", "500g"]),
+        ("Raisins", ["250g", "500g"]),
+        ("Dates", ["250g", "500g"]),
+        ("Biscuits", ["150g", "300g"]),
+        ("Namkeen Mixture", ["200g", "400g"]),
+        ("Pickle Mango", ["500g", "1kg"]),
+        ("Papad", ["200g", "400g"]),
+        ("Honey", ["250g", "500g"]),
+        ("Milk Powder", ["500g", "1kg"]),
+        ("Instant Noodles", ["280g", "560g"]),
+        ("Pasta", ["500g", "1kg"]),
+        ("Oats", ["500g", "1kg"]),
+        ("Cornflakes", ["475g", "875g"]),
+        ("Green Tea", ["25 Bags", "100g"]),
+        ("Soya Sauce", ["200g", "500g"]),
+        ("Tomato Sauce", ["500g", "1kg"]),
+        ("Mixed Jam", ["500g", "1kg"]),
+        ("Butter", ["100g", "500g"]),
+        ("Cheese Cubes", ["200g", "400g"]),
+        ("Fox Nuts Makhana", ["100g", "250g"]),
+        ("Chana Whole", ["500g", "1kg"]),
+        ("Rajma", ["500g", "1kg"]),
+        ("Soybean", ["500g", "1kg"]),
+        ("Vinegar", ["500ml", "1L"]),
+        ("Dry Coconut", ["1 Pc", "500g"]),
+    ]},
+    {"cat_id": "CT03", "cat_name": "Stationery", "suppliers": ("Verma General Store",),
+     "mesure": "Piece", "lo": 9, "hi": 999, "expiry": None,
+     "bases": [
+        ("Notebook", ["100pg", "200pg", "300pg"]),
+        ("Ball Pen", ["Pack of 5", "Pack of 10", "Pack of 20"]),
+        ("Gel Pen", ["Pack of 5", "Pack of 10"]),
+        ("Pencil", ["Pack of 10", "Pack of 20"]),
+        ("Eraser", ["Pack of 5", "Pack of 10"]),
+        ("Sharpener", ["Single", "Pack of 5"]),
+        ("Scale", ["15cm", "30cm"]),
+        ("Geometry Box", ["Standard", "Deluxe"]),
+        ("A4 Paper Rim", ["250 Sheets", "500 Sheets"]),
+        ("Colour Pencils", ["12 Shades", "24 Shades"]),
+        ("Sketch Pens", ["12 Shades", "24 Shades"]),
+        ("Wax Crayons", ["12 Shades", "24 Shades"]),
+        ("Water Colours", ["12 Shades"]),
+        ("Glue Stick", ["8g", "25g"]),
+        ("Fevicol", ["100g", "500g"]),
+        ("Stapler", ["Small", "Big"]),
+        ("Stapler Pins", ["Pack of 10", "Pack of 20"]),
+        ("Paper Clips", ["Box of 100"]),
+        ("File Folder", ["Plastic", "Cardboard"]),
+        ("Binder Clips", ["Pack of 12"]),
+        ("Highlighter", ["Pack of 4", "Pack of 6"]),
+        ("Marker Pen", ["Pack of 4"]),
+        ("Chart Paper", ["Pack of 10"]),
+        ("Drawing Book", ["A4", "A3"]),
+        ("Chalk Box", ["White", "Colour"]),
+        ("Correction Pen", ["Single", "Pack of 3"]),
+        ("Cello Tape", ["1 inch", "2 inch"]),
+        ("Scissors", ["Small", "Big"]),
+        ("Exam Pad", ["A4"]),
+        ("Clip Board", ["A4"]),
+        ("Diary", ["200pg", "400pg"]),
+        ("Sticky Notes", ["Pack of 6", "Pack of 12"]),
+        ("Envelope", ["Pack of 10", "Pack of 50"]),
+        ("Stamp Pad", ["Blue", "Black"]),
+        ("Calculator", ["Basic", "Scientific"]),
+        ("Compass", ["Standard"]),
+        ("Protractor Set", ["Standard"]),
+        ("Paper Cutter", ["Small", "Big"]),
+        ("Punching Machine", ["Single", "Double"]),
+        ("Register", ["200pg", "400pg"]),
+        ("Graph Book", ["100pg"]),
+        ("Practical File", ["A4"]),
+        ("Index Cards", ["Pack of 50"]),
+        ("Rubber Bands", ["Pack of 100g"]),
+        ("Thumb Pins", ["Box of 50"]),
+        ("White Board", ["2x3 ft", "3x4 ft"]),
+        ("White Board Duster", ["Standard"]),
+        ("Book Cover Roll", ["5m", "10m"]),
+        ("Label Stickers", ["Pack of 100"]),
+        ("Attendance Register", ["200pg"]),
+        ("Cash Book", ["200pg"]),
+        ("Bill Book", ["100 Bills", "200 Bills"]),
+    ]},
+    {"cat_id": "CT04", "cat_name": "Clothing", "suppliers": ("Khan Garments",),
+     "mesure": "Piece", "lo": 49, "hi": 2499, "expiry": None,
+     "bases": [
+        ("Cotton T-Shirt", ["S", "M", "L", "XL"]),
+        ("Kurta Men", ["M", "L", "XL"]),
+        ("Kurta Women", ["M", "L", "XL"]),
+        ("School Bag", ["Small", "Medium", "Large"]),
+        ("School Uniform Set", ["Boys", "Girls"]),
+        ("Winter Shawl", ["Wool", "Cotton"]),
+        ("Socks", ["Pack of 3", "Pack of 5"]),
+        ("Handkerchief", ["Pack of 6", "Pack of 12"]),
+        ("Bath Towel", ["Single", "Large"]),
+        ("Hand Towel", ["Pack of 2"]),
+        ("Bed Sheet Single", ["Cotton", "Flannel"]),
+        ("Bed Sheet Double", ["Cotton", "Flannel"]),
+        ("Pillow Cover", ["Pair", "Pack of 4"]),
+        ("Blanket Single", ["Light", "Heavy"]),
+        ("Blanket Double", ["Light", "Heavy"]),
+        ("Raincoat", ["Men", "Women", "Kids"]),
+        ("Umbrella", ["Foldable", "Auto Open"]),
+        ("Cap", ["Sports", "Casual"]),
+        ("Scarf", ["Wool", "Cotton"]),
+        ("Sweater Men", ["M", "L", "XL"]),
+        ("Sweater Women", ["M", "L", "XL"]),
+        ("Sweater Kids", ["2-4Y", "5-8Y"]),
+        ("Jacket", ["Men", "Women"]),
+        ("Jeans Men", ["30", "32", "34"]),
+        ("Jeans Women", ["28", "30", "32"]),
+        ("Formal Shirt", ["M", "L", "XL"]),
+        ("Casual Shirt", ["M", "L", "XL"]),
+        ("Trousers", ["30", "32", "34"]),
+        ("Shorts", ["Men", "Boys"]),
+        ("Salwar Suit", ["M", "L", "XL"]),
+        ("Cotton Saree", ["Plain", "Printed"]),
+        ("Silk Saree", ["Plain", "Zari"]),
+        ("Dupatta", ["Cotton", "Chiffon"]),
+        ("Night Suit", ["Men", "Women"]),
+        ("Vest", ["Pack of 3", "Pack of 5"]),
+        ("Lunghi", ["Cotton"]),
+        ("Gamchha", ["Cotton"]),
+        ("School Shoes", ["UK 4", "UK 5", "UK 6"]),
+        ("Slippers", ["Men", "Women"]),
+        ("Sandals", ["Men", "Women"]),
+        ("Belt", ["Leather", "Canvas"]),
+        ("Tie", ["School", "Formal"]),
+        ("Baby Clothes", ["0-6M", "6-12M"]),
+        ("Frock", ["2-4Y", "5-8Y"]),
+        ("Leggings", ["M", "L"]),
+        ("Track Pants", ["M", "L", "XL"]),
+        ("Hoodie", ["M", "L", "XL"]),
+        ("Gloves", ["Wool", "Leather"]),
+    ]},
+    {"cat_id": "CT05", "cat_name": "Home & Kitchen", "suppliers": ("Agarwal Home Needs",),
+     "mesure": "Piece", "lo": 29, "hi": 2999, "expiry": None,
+     "bases": [
+        ("Steel Tiffin Box", ["2-Tier", "3-Tier"]),
+        ("Pressure Cooker", ["2L", "3L", "5L"]),
+        ("Steel Plate", ["Set of 6"]),
+        ("Steel Glass", ["Set of 6"]),
+        ("Steel Bowl", ["Set of 6"]),
+        ("Steel Spoon", ["Set of 6", "Set of 12"]),
+        ("Steel Kadhai", ["Small", "Large"]),
+        ("Steel Tawa", ["Small", "Large"]),
+        ("Non-Stick Tawa", ["Small", "Large"]),
+        ("Water Bottle Steel", ["1L"]),
+        ("Water Bottle Copper", ["1L"]),
+        ("Lunch Box", ["2-Tier", "3-Tier"]),
+        ("Storage Container", ["Set of 3", "Set of 6"]),
+        ("Kitchen Knife", ["Single", "Set of 3"]),
+        ("Cutting Board", ["Wood", "Plastic"]),
+        ("Rolling Pin Belan", ["Wood"]),
+        ("Gas Lighter", ["Single", "Pack of 2"]),
+        ("Matchbox", ["Pack of 10"]),
+        ("Bucket", ["10L", "15L", "20L"]),
+        ("Mug", ["1L"]),
+        ("Dustbin", ["Small", "Medium"]),
+        ("Broom Phool Jhadu", ["Standard"]),
+        ("Floor Mop", ["Standard", "Spin"]),
+        ("Floor Wiper", ["Standard"]),
+        ("Scrub Pad", ["Pack of 3", "Pack of 6"]),
+        ("Cloth Clip", ["Pack of 12", "Pack of 24"]),
+        ("Hanger", ["Pack of 6", "Pack of 12"]),
+        ("Door Mat", ["Small", "Large"]),
+        ("Curtain", ["Set of 2"]),
+        ("Table Cloth", ["4-Seater", "6-Seater"]),
+        ("Mosquito Net", ["Single", "Double"]),
+        ("Thermos Flask", ["1L", "2L"]),
+        ("Casserole", ["1L", "2L"]),
+        ("Idli Maker", ["4-Plate", "6-Plate"]),
+        ("Dosa Tawa", ["Non-Stick", "Cast Iron"]),
+        ("Roti Box", ["Steel"]),
+        ("Spice Box Masala Dabba", ["7-Box", "9-Box"]),
+        ("Tea Strainer", ["Steel"]),
+        ("Serving Tray", ["Steel", "Wood"]),
+        ("Glass Set", ["Set of 6"]),
+        ("Cup Set", ["Set of 6"]),
+        ("Dinner Set", ["18pc", "32pc"]),
+        ("Tea Set", ["6 Cups", "12 Cups"]),
+        ("Water Filter Candle", ["Standard"]),
+        ("Bucket with Lid", ["15L", "20L"]),
+        ("Washing Tub", ["Small", "Large"]),
+        ("Detergent Powder", ["1kg", "2kg"]),
+        ("Phenyl", ["1L", "5L"]),
+        ("Air Freshener", ["Spray", "Block"]),
+        ("Agarbatti", ["Pack of 12", "Pack of 24"]),
+        ("Camphor", ["100g"]),
+        ("Cloth Drying Rope", ["10m", "20m"]),
+        ("Drying Rack", ["Foldable"]),
+        ("Shoe Rack", ["3-Tier", "5-Tier"]),
+        ("Wall Hook", ["Pack of 4"]),
+        ("Dish Wash Bar", ["Pack of 3"]),
+        ("Breakfast Set", ["4pc"]),
+        ("Insulated Casserole", ["1.5L"]),
+    ]},
+    {"cat_id": "CT06", "cat_name": "Personal Care", "suppliers": ("Mehta Distributors",),
+     "mesure": "Piece", "lo": 19, "hi": 999, "expiry": (90, 365),
+     "bases": [
+        ("Bath Soap", ["Pack of 4", "Pack of 6"]),
+        ("Shampoo", ["350ml", "650ml", "1L"]),
+        ("Toothpaste", ["100g", "200g"]),
+        ("Toothbrush", ["Soft", "Medium", "Pack of 4"]),
+        ("Face Wash", ["50ml", "100ml"]),
+        ("Face Cream", ["50g", "100g"]),
+        ("Moisturizer", ["100ml", "200ml"]),
+        ("Sunscreen", ["50ml", "100ml"]),
+        ("Hair Oil", ["100ml", "200ml", "500ml"]),
+        ("Coconut Oil", ["100ml", "500ml", "1L"]),
+        ("Talcum Powder", ["100g", "400g"]),
+        ("Deodorant", ["Men", "Women"]),
+        ("Perfume", ["50ml", "100ml"]),
+        ("Body Lotion", ["100ml", "200ml"]),
+        ("Hand Wash", ["250ml", "500ml"]),
+        ("Sanitizer", ["100ml", "500ml"]),
+        ("Shaving Cream", ["70g", "140g"]),
+        ("Razor", ["Pack of 5", "Pack of 10"]),
+        ("After Shave", ["50ml", "100ml"]),
+        ("Lip Balm", ["Single", "Pack of 3"]),
+        ("Kajal", ["Single", "Pack of 2"]),
+        ("Nail Polish", ["Single", "Pack of 3"]),
+        ("Nail Cutter", ["Single", "Set of 3"]),
+        ("Comb", ["Wide", "Fine"]),
+        ("Hair Brush", ["Round", "Flat"]),
+        ("Cotton Balls", ["Pack of 50", "Pack of 100"]),
+        ("Earbuds", ["Pack of 100"]),
+        ("Band Aid", ["Pack of 10", "Pack of 50"]),
+        ("Antiseptic Liquid", ["100ml", "500ml"]),
+        ("Pain Balm", ["10g", "25g"]),
+        ("Mosquito Coil", ["Pack of 10"]),
+        ("Mosquito Liquid", ["Refill", "Machine"]),
+        ("Baby Soap", ["Pack of 2", "Pack of 3"]),
+        ("Baby Shampoo", ["200ml", "400ml"]),
+        ("Baby Powder", ["100g", "200g"]),
+        ("Baby Oil", ["100ml", "200ml"]),
+        ("Diapers", ["Pack of 10", "Pack of 20", "Pack of 40"]),
+        ("Sanitary Pads", ["Pack of 8", "Pack of 16"]),
+        ("Tissue Paper", ["Pack of 2", "Pack of 6"]),
+        ("Wet Wipes", ["Pack of 20", "Pack of 80"]),
+        ("Face Mask", ["Pack of 5", "Pack of 10"]),
+        ("Hair Colour", ["Black", "Brown"]),
+        ("Henna Mehndi", ["100g", "250g"]),
+        ("Rose Water", ["100ml", "200ml"]),
+        ("Glycerine", ["100ml", "200ml"]),
+        ("Vaseline", ["50g", "100g"]),
+        ("Cold Cream", ["50g", "100g"]),
+        ("Aloe Vera Gel", ["100ml", "150ml"]),
+        ("Shaving Brush", ["Standard"]),
+        ("Fairness Cream", ["50g", "100g"]),
+    ]},
+)
+
+
+# Price tiers per category: (lo, hi) selling-price band. Most bases use
+# the default tier (M, or S for Stationery); _GEN_TIERS lists the rest.
+# This keeps small items cheap (a correction pen is never Rs. 449) and
+# big items fairly priced (a ceiling fan is never Rs. 99).
+_TIER_RANGES = {
+    "CT01": {"S": (29, 199), "M": (149, 999), "L": (799, 4999)},
+    "CT02": {"S": (19, 149), "M": (99, 499), "L": (399, 999)},
+    "CT03": {"S": (9, 99), "M": (49, 299), "L": (199, 999)},
+    "CT04": {"S": (49, 299), "M": (199, 999), "L": (499, 2499)},
+    "CT05": {"S": (29, 199), "M": (99, 999), "L": (499, 2999)},
+    "CT06": {"S": (19, 149), "M": (99, 499), "L": (299, 999)},
+}
+_GEN_TIERS = {
+    # Electronics
+    "LED Bulb": "S", "CFL Bulb": "S", "Battery": "S", "Switch Board": "S",
+    "MCB": "S", "Door Bell": "S", "USB Cable": "S", "Earphones": "S",
+    "Torch": "S", "Mosquito Bat": "S", "LED Downlight": "S", "LED Strip": "S",
+    "Solar Lantern": "S", "Immersion Rod": "S",
+    "Ceiling Fan": "L", "Mixer Grinder": "L", "Water Heater": "L",
+    "Induction Cooktop": "L", "Voltage Stabilizer": "L", "UPS": "L",
+    "CCTV Camera": "L", "Water Purifier": "L", "Desert Cooler": "L",
+    # Groceries
+    "Salt": "S", "Rock Salt": "S", "Turmeric Powder": "S", "Red Chilli Powder": "S",
+    "Coriander Powder": "S", "Garam Masala": "S", "Cumin Seeds": "S",
+    "Mustard Seeds": "S", "Black Pepper": "S", "Cardamom": "S", "Cloves": "S",
+    "Bay Leaf": "S", "Poha": "S", "Suji": "S", "Sabudana": "S", "Jaggery": "S",
+    "Biscuits": "S", "Namkeen Mixture": "S", "Papad": "S", "Vinegar": "S",
+    "Soya Sauce": "S", "Instant Noodles": "S",
+    "Basmati Rice": "L", "Sona Masoori Rice": "L", "Ghee": "L", "Almonds": "L",
+    "Cashews": "L", "Milk Powder": "L",
+    # Stationery (default S)
+    "Geometry Box": "M", "A4 Paper Rim": "M", "Diary": "M", "Punching Machine": "M",
+    "Register": "M", "Attendance Register": "M", "Cash Book": "M", "Bill Book": "M",
+    "Calculator": "L", "White Board": "L",
+    # Clothing
+    "Socks": "S", "Handkerchief": "S", "Hand Towel": "S", "Pillow Cover": "S",
+    "Cap": "S", "Scarf": "S", "Shorts": "S", "Dupatta": "S", "Lunghi": "S",
+    "Gamchha": "S", "Slippers": "S", "Belt": "S", "Tie": "S", "Gloves": "S",
+    "Bed Sheet Double": "L", "Blanket Double": "L", "Jacket": "L",
+    "Jeans Men": "L", "Jeans Women": "L", "Silk Saree": "L",
+    # Home & Kitchen
+    "Steel Plate": "S", "Steel Glass": "S", "Steel Bowl": "S", "Steel Spoon": "S",
+    "Cutting Board": "S", "Rolling Pin Belan": "S", "Gas Lighter": "S",
+    "Matchbox": "S", "Mug": "S", "Broom Phool Jhadu": "S", "Floor Wiper": "S",
+    "Scrub Pad": "S", "Cloth Clip": "S", "Hanger": "S", "Roti Box": "S",
+    "Tea Strainer": "S", "Water Filter Candle": "S", "Detergent Powder": "S",
+    "Phenyl": "S", "Air Freshener": "S", "Agarbatti": "S", "Camphor": "S",
+    "Cloth Drying Rope": "S", "Wall Hook": "S", "Dish Wash Bar": "S",
+    "Dinner Set": "L", "Tea Set": "L", "Shoe Rack": "L",
+    # Personal Care
+    "Bath Soap": "S", "Toothpaste": "S", "Toothbrush": "S", "Talcum Powder": "S",
+    "Sanitizer": "S", "Shaving Cream": "S", "Lip Balm": "S", "Kajal": "S",
+    "Nail Polish": "S", "Nail Cutter": "S", "Comb": "S", "Hair Brush": "S",
+    "Cotton Balls": "S", "Earbuds": "S", "Band Aid": "S", "Pain Balm": "S",
+    "Mosquito Coil": "S", "Baby Soap": "S", "Baby Powder": "S", "Tissue Paper": "S",
+    "Face Mask": "S", "Henna Mehndi": "S", "Rose Water": "S", "Glycerine": "S",
+    "Vaseline": "S", "Cold Cream": "S", "Aloe Vera Gel": "S", "Shaving Brush": "S",
+    "Perfume": "L",
+}
+
+
+def _gen_mesure(cat_id, suffix, default):
+    """Unit for a generated variant. Pack sizes are always Packet; for
+    groceries the size suffix decides (kg -> Kg, L/ml -> Litre, g -> Packet)."""
+    if suffix.startswith("Pack of"):
+        return "Packet"
+    if cat_id == "CT02":
+        if suffix.endswith("kg"):
+            return "Kg"
+        if suffix.endswith("L") or suffix.endswith("ml"):
+            return "Litre"
+        if suffix.endswith("g"):
+            return "Packet"
+    return default
+
+
+def _seed_generated_products(db):
+    """471 extra seed products (P030-P500), deterministic: seeded
+    random.Random(42), so every fresh database gets the same catalogue.
+    The first 29 products (P001-P029) are NOT touched here. Cost is
+    always below the selling price; stock is mostly 5-200 with ~5% low
+    stock and ~2% out of stock; groceries/personal-care expiry lands
+    3-12 months ahead, other categories keep 2027-12-31 like the
+    hand-written seed rows."""
+    rng = random.Random(42)
+    existing = {r[0] for r in db.execute("SELECT p_name FROM products").fetchall()}
+    counts = [79, 79, 79, 78, 78, 78]  # 471 across the 6 categories
+    today = date.today()
+    rows = []
+    next_no = 30
+    for pool, want in zip(_GEN_POOLS, counts):
+        combos = []
+        for base, variants in pool["bases"]:
+            for suffix in variants:
+                if suffix.startswith("Pack of"):
+                    name = "%s (%s)" % (base, suffix)
+                else:
+                    name = "%s %s" % (base, suffix)
+                combos.append((name, _gen_mesure(pool["cat_id"], suffix, pool["mesure"]), base))
+        combos = [c for c in combos if c[0] not in existing]
+        if len(combos) < want:
+            raise RuntimeError(
+                "seed pool too small for %s: %d combos, need %d"
+                % (pool["cat_name"], len(combos), want)
+            )
+        rng.shuffle(combos)
+        for name, mesure, base in combos[:want]:
+            tier = _GEN_TIERS.get(base, "S" if pool["cat_id"] == "CT03" else "M")
+            tlo, thi = _TIER_RANGES[pool["cat_id"]][tier]
+            ladder = [p for p in _PRICE_LADDER if tlo <= p <= thi]
+            sprice = rng.choice(ladder)
+            cost = round(sprice * rng.uniform(0.65, 0.85), 2)
+            roll = rng.random()
+            if roll < 0.05:
+                qty = rng.randint(1, 9)
+            elif roll < 0.07:
+                qty = 0
+            else:
+                qty = rng.randint(5, 200)
+            if pool["expiry"]:
+                expiry = (today + timedelta(days=rng.randint(*pool["expiry"]))).isoformat()
+            else:
+                expiry = "2027-12-31"
+            rows.append((
+                "P%03d" % next_no, name, pool["cat_id"], pool["cat_name"], qty,
+                mesure, cost, sprice, rng.choice(pool["suppliers"]), expiry,
+            ))
+            existing.add(name)
+            next_no += 1
+    db.executemany(
+        "INSERT INTO products (p_id, p_name, cat_id, cat_name, qty, mesure, price, sprice, supplier, expiry_date)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?)",
+        rows,
+    )
+
+
 def _seed(db):
     """Demo data -- the SAME rows as the static GitHub Pages demo
     (sales-inventory-demo/index.html), so the two demos agree, plus extra
     rows added Nov 2026 (more products, orders, suppliers, employees) --
-    the Flask demo now carries a richer dataset than the static demo."""
+    the Flask demo now carries a richer dataset than the static demo.
+    Products: the first 29 are hand-written (P001-P029); _seed_generated_products
+    then adds P030-P500 deterministically (seeded Random(42)), for 500 total."""
     if db.execute("SELECT COUNT(*) FROM products").fetchone()[0] > 0:
         return  # already seeded; never seed twice
     for m in ("Piece", "Kg", "Litre", "Packet", "Box"):
@@ -396,6 +944,7 @@ def _seed(db):
             " VALUES (?,?,?,?,?,?,?,?,?,?)",
             (p_id, p_name, cat_id, cat_name, qty, mesure, round(sprice * 0.8, 2), sprice, supplier, expiry_date),
         )
+    _seed_generated_products(db)
     for s_id, s_name, s_add, s_pno, s_eid, s_cmpy in (
         ("S01", "Gupta Electronics", "Lucknow", "98765 43210", "", "Gupta Electronics"),
         ("S02", "Sharma Traders", "Kanpur", "98765 12345", "", "Sharma Traders"),
@@ -679,10 +1228,389 @@ def auth_firebase():
 # ---------------------------------------------------------------------------
 # Templates (single-file app: layout + pages, same pattern as the Airline app)
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Interface language (Hindi / English toggle) -- feature 6
+# ---------------------------------------------------------------------------
+# Sidebar / topbar / page-foot strings go through t() inside the LAYOUT
+# template. Longer page content goes through _i18n_body(): exact-fragment
+# replacement applied in page() when the session language is Hindi.
+# Fragments are written with their surrounding HTML context (<th>, <h3>,
+# <div class="lbl">, ...) so they can never match a URL, an element id,
+# a CSS class or a JS variable. Long-form content (invoice text,
+# descriptions, flash messages, product names) stays English.
+I18N = {
+    "en": {
+        "dashboard": "Dashboard", "new_sale": "New Sale", "sales_history": "Sales History",
+        "invoices": "Invoices", "returns": "Returns & Refunds", "products": "Products",
+        "categories": "Categories", "stock_alerts": "Stock Alerts", "stock_audit": "Stock Audit", "all_orders": "All Orders",
+        "deliveries": "Deliveries", "customers": "Customers", "suppliers": "Suppliers",
+        "employees": "Employees", "purchase": "Purchase", "supplier_orders": "Supplier Orders",
+        "shop_expenses": "Shop Expenses", "reports": "Reports & Analytics",
+        "notifications": "Notifications", "user_management": "User Management",
+        "profile": "Profile", "database_backup": "Database Backup", "settings": "Settings",
+        "search": "Search", "search_ph": "Search products, orders\u2026",
+        "sign_out": "Sign Out", "toggle_theme": "Toggle dark mode",
+        "lang_toggle": "Switch language",
+        "sec_sales": "SALES", "sec_inventory": "INVENTORY", "sec_orders": "ORDERS",
+        "sec_people": "PEOPLE", "sec_purchases": "PURCHASES", "sec_insight": "INSIGHT",
+        "sec_settings": "SETTINGS",
+        "page_foot": "Sales and Inventory Management System \u2014 Flask + SQLite cross-platform version (original: VB.NET WinForms + SQL Server Express). Login by Firebase Auth.",
+    },
+    "hi": {
+        "dashboard": "\u0921\u0948\u0936\u092c\u094b\u0930\u094d\u0921", "new_sale": "\u0928\u0908 \u092c\u093f\u0915\u094d\u0930\u0940", "sales_history": "\u092c\u093f\u0915\u094d\u0930\u0940 \u0907\u0924\u093f\u0939\u093e\u0938",
+        "invoices": "\u092c\u093f\u0932", "returns": "\u0935\u093e\u092a\u0938\u0940 \u0914\u0930 \u0930\u093f\u092b\u0902\u0921", "products": "\u0909\u0924\u094d\u092a\u093e\u0926",
+        "categories": "\u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901", "stock_alerts": "\u0938\u094d\u091f\u0949\u0915 \u091a\u0947\u0924\u093e\u0935\u0928\u0940", "stock_audit": "\u0938\u094d\u091f\u0949\u0915 \u0911\u0921\u093f\u091f", "all_orders": "\u0938\u092d\u0940 \u0911\u0930\u094d\u0921\u0930",
+        "deliveries": "\u0921\u093f\u0932\u0940\u0935\u0930\u0940", "customers": "\u0917\u094d\u0930\u093e\u0939\u0915", "suppliers": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e",
+        "employees": "\u0915\u0930\u094d\u092e\u091a\u093e\u0930\u0940", "purchase": "\u0916\u0930\u0940\u0926", "supplier_orders": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e \u0911\u0930\u094d\u0921\u0930",
+        "shop_expenses": "\u0926\u0941\u0915\u093e\u0928 \u0915\u0947 \u0916\u0930\u094d\u091a", "reports": "\u0930\u093f\u092a\u094b\u0930\u094d\u091f \u0914\u0930 \u0935\u093f\u0936\u094d\u0932\u0947\u0937\u0923",
+        "notifications": "\u0938\u0942\u091a\u0928\u093e\u090f\u0901", "user_management": "\u0909\u092a\u092f\u094b\u0917\u0915\u0930\u094d\u0924\u093e \u092a\u094d\u0930\u092c\u0902\u0927\u0928",
+        "profile": "\u092a\u094d\u0930\u094b\u092b\u093c\u093e\u0907\u0932", "database_backup": "\u0921\u0947\u091f\u093e\u092c\u0947\u0938 \u092c\u0948\u0915\u0905\u092a", "settings": "\u0938\u0947\u091f\u093f\u0902\u0917\u094d\u0938",
+        "search": "\u0916\u094b\u091c", "search_ph": "\u0909\u0924\u094d\u092a\u093e\u0926, \u0911\u0930\u094d\u0921\u0930 \u0916\u094b\u091c\u0947\u0902\u2026",
+        "sign_out": "\u0938\u093e\u0907\u0928 \u0906\u0909\u091f", "toggle_theme": "\u0921\u093e\u0930\u094d\u0915 \u092e\u094b\u0921 \u092c\u0926\u0932\u0947\u0902",
+        "lang_toggle": "\u092d\u093e\u0937\u093e \u092c\u0926\u0932\u0947\u0902",
+        "sec_sales": "\u092c\u093f\u0915\u094d\u0930\u0940", "sec_inventory": "\u0938\u094d\u091f\u0949\u0915", "sec_orders": "\u0911\u0930\u094d\u0921\u0930",
+        "sec_people": "\u0932\u094b\u0917", "sec_purchases": "\u0916\u0930\u0940\u0926", "sec_insight": "\u091c\u093e\u0928\u0915\u093e\u0930\u0940",
+        "sec_settings": "\u0938\u0947\u091f\u093f\u0902\u0917\u094d\u0938",
+        "page_foot": "\u0938\u0947\u0932\u094d\u0938 \u0914\u0930 \u0907\u0928\u0935\u0947\u0902\u091f\u0930\u0940 \u092a\u094d\u0930\u092c\u0902\u0927\u0928 \u092a\u094d\u0930\u0923\u093e\u0932\u0940 \u2014 Flask + SQLite \u0915\u094d\u0930\u0949\u0938-\u092a\u094d\u0932\u0947\u091f\u092b\u0949\u0930\u094d\u092e \u0938\u0902\u0938\u094d\u0915\u0930\u0923 (\u092e\u0942\u0932: VB.NET WinForms + SQL Server Express)\u0964 Firebase Auth \u0938\u0947 \u0932\u0949\u0917\u093f\u0928\u0964",
+    },
+}
+
+
+def t(key):
+    """Interface translation for the current session language (en/hi)."""
+    lang = session.get("lang", "en")
+    table = I18N.get(lang, I18N["en"])
+    return table.get(key, I18N["en"].get(key, key))
+
+
+_TITLE_HI = {
+    "Dashboard": "\u0921\u0948\u0936\u092c\u094b\u0930\u094d\u0921",
+    "Category Details": "\u0936\u094d\u0930\u0947\u0923\u0940 \u0935\u093f\u0935\u0930\u0923",
+    "Categories": "\u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901",
+    "Products": "\u0909\u0924\u094d\u092a\u093e\u0926",
+    "Product Labels": "\u0909\u0924\u094d\u092a\u093e\u0926 \u0932\u0947\u092c\u0932",
+    "Low-Stock Labels": "\u0915\u092e \u0938\u094d\u091f\u0949\u0915 \u0932\u0947\u092c\u0932",
+    "Edit Product": "\u0909\u0924\u094d\u092a\u093e\u0926 \u092c\u0926\u0932\u0947\u0902",
+    "Suppliers": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e",
+    "Supplier Details": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e \u0935\u093f\u0935\u0930\u0923",
+    "Employees": "\u0915\u0930\u094d\u092e\u091a\u093e\u0930\u0940",
+    "Orders": "\u0911\u0930\u094d\u0921\u0930",
+    "All Orders": "\u0938\u092d\u0940 \u0911\u0930\u094d\u0921\u0930",
+    "Supplier Orders": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e \u0911\u0930\u094d\u0921\u0930",
+    "Deliveries": "\u0921\u093f\u0932\u0940\u0935\u0930\u0940",
+    "Purchase": "\u0916\u0930\u0940\u0926",
+    "Search": "\u0916\u094b\u091c",
+    "Invoices": "\u092c\u093f\u0932",
+    "Invoice": "\u092c\u093f\u0932",
+    "Returns & Refunds": "\u0935\u093e\u092a\u0938\u0940 \u0914\u0930 \u0930\u093f\u092b\u0902\u0921",
+    "Reports": "\u0930\u093f\u092a\u094b\u0930\u094d\u091f",
+    "Reports & Analytics": "\u0930\u093f\u092a\u094b\u0930\u094d\u091f \u0914\u0930 \u0935\u093f\u0936\u094d\u0932\u0947\u0937\u0923",
+    "GST Summary": "\u091c\u0940\u090f\u0938\u091f\u0940 \u0938\u093e\u0930\u093e\u0902\u0936",
+    "Shop Expenses": "\u0926\u0941\u0915\u093e\u0928 \u0915\u0947 \u0916\u0930\u094d\u091a",
+    "Customers": "\u0917\u094d\u0930\u093e\u0939\u0915",
+    "Customer Details": "\u0917\u094d\u0930\u093e\u0939\u0915 \u0935\u093f\u0935\u0930\u0923",
+    "Notifications": "\u0938\u0942\u091a\u0928\u093e\u090f\u0901",
+    "Stock Alerts": "\u0938\u094d\u091f\u0949\u0915 \u091a\u0947\u0924\u093e\u0935\u0928\u0940",
+    "Activity": "\u0917\u0924\u093f\u0935\u093f\u0927\u093f",
+    "Stock History": "\u0938\u094d\u091f\u0949\u0915 \u0907\u0924\u093f\u0939\u093e\u0938",
+    "User Management": "\u0909\u092a\u092f\u094b\u0917\u0915\u0930\u094d\u0924\u093e \u092a\u094d\u0930\u092c\u0902\u0927\u0928",
+    "Users": "\u0909\u092a\u092f\u094b\u0917\u0915\u0930\u094d\u0924\u093e",
+    "Profile": "\u092a\u094d\u0930\u094b\u092b\u093c\u093e\u0907\u0932",
+    "Backup": "\u092c\u0948\u0915\u0905\u092a",
+    "Settings": "\u0938\u0947\u091f\u093f\u0902\u0917\u094d\u0938",
+    "Stock Audit": "\u0938\u094d\u091f\u0949\u0915 \u0911\u0921\u093f\u091f",
+    "New Sale": "\u0928\u0908 \u092c\u093f\u0915\u094d\u0930\u0940",
+}
+
+_BODY_HI = {
+    "<h2>Dashboard</h2>": "<h2>\u0921\u0948\u0936\u092c\u094b\u0930\u094d\u0921</h2>",
+    "<h3>Next 7 days estimate</h3>": "<h3>\u0905\u0917\u0932\u0947 7 \u0926\u093f\u0928 \u0915\u093e \u0905\u0928\u0941\u092e\u093e\u0928</h3>",
+    "Based on the last 30 days\u2019 average daily revenue of": "\u092a\u093f\u091b\u0932\u0947 30 \u0926\u093f\u0928 \u0915\u0940 \u0914\u0938\u0924 \u0926\u0948\u0928\u093f\u0915 \u0915\u092e\u093e\u0908",
+    "An estimate from past sales \u2014 not a guarantee.": "\u092a\u093f\u091b\u0932\u0940 \u092c\u093f\u0915\u094d\u0930\u0940 \u0915\u0947 \u0906\u0927\u093e\u0930 \u092a\u0930 \u090f\u0915 \u0905\u0928\u0941\u092e\u093e\u0928, \u0917\u093e\u0930\u0902\u091f\u0940 \u0928\u0939\u0940\u0902\u0964",
+    "No delivered sales in the last 30 days \u2014 nothing to estimate from yet.": "पिछले 30 दिन में कोई डिलीवर बिक्री नहीं — अभी अनुमान के लिए कुछ नहीं।",
+    # --- dashboard KPI labels ---
+    '<div class="lbl">Today Sales</div>': '<div class="lbl">\u0906\u091c \u0915\u0940 \u092c\u093f\u0915\u094d\u0930\u0940</div>',
+    "Today&apos;s Revenue": "\u0906\u091c \u0915\u0940 \u0915\u092e\u093e\u0908",
+    '<div class="lbl">Total Expenses</div>': '<div class="lbl">\u0915\u0941\u0932 \u0916\u0930\u094d\u091a</div>',
+    '<div class="lbl">Sales Growth</div>': '<div class="lbl">\u092c\u093f\u0915\u094d\u0930\u0940 \u0935\u0943\u0926\u094d\u0927\u093f</div>',
+    '<div class="lbl">Items Out of Stock</div>': '<div class="lbl">\u0938\u094d\u091f\u0949\u0915 \u0916\u0924\u094d\u092e</div>',
+    "low stock (&lt; 10)": "\u0915\u092e \u0938\u094d\u091f\u0949\u0915 (&lt; 10)",
+    '<div class="lbl">Total Revenue (Delivered)</div>': '<div class="lbl">\u0915\u0941\u0932 \u0915\u092e\u093e\u0908 (\u0921\u093f\u0932\u0940\u0935\u0930)</div>',
+    '<div class="lbl">Revenue (Delivered)</div>': '<div class="lbl">\u0915\u092e\u093e\u0908 (\u0921\u093f\u0932\u0940\u0935\u0930)</div>',
+    "delivered orders": "\u0921\u093f\u0932\u0940\u0935\u0930 \u0911\u0930\u094d\u0921\u0930",
+    '<div class="lbl">Profit</div>': '<div class="lbl">\u0932\u093e\u092d</div>',
+    "Revenue minus cost price": "\u0915\u092e\u093e\u0908 \u0918\u091f\u093e \u0932\u093e\u0917\u0924",
+    "Revenue minus cost and shop expenses": "\u0915\u092e\u093e\u0908 \u0918\u091f\u093e \u0932\u093e\u0917\u0924 \u0914\u0930 \u0926\u0941\u0915\u093e\u0928 \u0915\u0947 \u0916\u0930\u094d\u091a",
+    '<div class="lbl">Pending Orders</div>': '<div class="lbl">\u092c\u093e\u0915\u0940 \u0911\u0930\u094d\u0921\u0930</div>',
+    "Awaiting delivery": "\u0921\u093f\u0932\u0940\u0935\u0930\u0940 \u092c\u093e\u0915\u0940",
+    '<div class="lbl">Low Stock Alerts</div>': '<div class="lbl">\u0915\u092e \u0938\u094d\u091f\u0949\u0915 \u091a\u0947\u0924\u093e\u0935\u0928\u0940</div>',
+    "expiring within 30 days": "30 \u0926\u093f\u0928 \u092e\u0947\u0902 \u090f\u0915\u094d\u0938\u092a\u093e\u092f\u0930",
+    "Overview of your shop": "\u0906\u092a\u0915\u0940 \u0926\u0941\u0915\u093e\u0928 \u0915\u093e \u0938\u093e\u0930\u093e\u0902\u0936",
+    "products &middot;": "\u0909\u0924\u094d\u092a\u093e\u0926 &middot;",
+    "customers &middot;": "\u0917\u094d\u0930\u093e\u0939\u0915 &middot;",
+    "categories &middot;": "\u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901 &middot;",
+    "suppliers.": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e\u0964",
+    # --- dashboard quick actions ---
+    "New Customer": "\u0928\u092f\u093e \u0917\u094d\u0930\u093e\u0939\u0915",
+    "Make Sale": "\u092c\u093f\u0915\u094d\u0930\u0940 \u0915\u0930\u0947\u0902",
+    "Sales History": "\u092c\u093f\u0915\u094d\u0930\u0940 \u0907\u0924\u093f\u0939\u093e\u0938",
+    "Post Payments": "\u092d\u0941\u0917\u0924\u093e\u0928 \u0926\u0930\u094d\u091c \u0915\u0930\u0947\u0902",
+    "Vendors Ledger": "\u0935\u093f\u0915\u094d\u0930\u0947\u0924\u093e \u0916\u093e\u0924\u093e",
+    "Purchase History": "\u0916\u0930\u0940\u0926 \u0907\u0924\u093f\u0939\u093e\u0938",
+    "Cash Book": "\u0930\u094b\u0915\u0921 \u092c\u0939\u0940",
+    # --- dashboard sections ---
+    "<h3>Order Analysis</h3>": "<h3>\u0911\u0930\u094d\u0921\u0930 \u0935\u093f\u0936\u094d\u0932\u0947\u0937\u0923</h3>",
+    "<h3>Next Best Actions</h3>": "<h3>\u0905\u0917\u0932\u0947 \u0938\u092c\u0938\u0947 \u0905\u091a\u094d\u091b\u0947 \u0915\u0926\u092e</h3>",
+    "<h3>Total Revenue vs Expenses</h3>": "<h3>\u0915\u0941\u0932 \u0915\u092e\u093e\u0908 \u092c\u0928\u093e\u092e \u0916\u0930\u094d\u091a</h3>",
+    "<h3>Stock by Category</h3>": "<h3>\u0936\u094d\u0930\u0947\u0923\u0940 \u0915\u0947 \u0939\u093f\u0938\u093e\u092c \u0938\u0947 \u0938\u094d\u091f\u0949\u0915</h3>",
+    "<h3>Product Performance</h3>": "<h3>\u0909\u0924\u094d\u092a\u093e\u0926 \u092a\u094d\u0930\u0926\u0930\u094d\u0936\u0928</h3>",
+    "<h3>Stock Level</h3>": "<h3>\u0938\u094d\u091f\u0949\u0915 \u0938\u094d\u0924\u0930</h3>",
+    "Sell-through": "\u092c\u093f\u0915\u094d\u0930\u0940 \u0926\u0930",
+    "units sold of": "\u0907\u0915\u093e\u0907\u092f\u093e\u0901 \u092c\u093f\u0915\u0940\u0902, \u0915\u0941\u0932",
+    "(sold + on hand)": "(\u092c\u093f\u0915\u0940\u0902 + \u0939\u093e\u0925 \u092e\u0947\u0902)",
+    "<h3>Order Queue \u2014 Fulfilment Follow-up</h3>": "<h3>\u0911\u0930\u094d\u0921\u0930 \u0915\u0924\u093e\u0930 \u2014 \u0921\u093f\u0932\u0940\u0935\u0930\u0940 \u092b\u0949\u0932\u094b-\u0905\u092a</h3>",
+    "Click a row for order details. Filter by status.": "\u0935\u093f\u0935\u0930\u0923 \u0915\u0947 \u0932\u093f\u090f \u092a\u0902\u0915\u094d\u0924\u093f \u092a\u0930 \u0915\u094d\u0932\u093f\u0915 \u0915\u0930\u0947\u0902\u0964 \u0938\u094d\u0925\u093f\u0924\u093f \u0938\u0947 \u091b\u093e\u0901\u091f\u0947\u0902\u0964",
+    "<h3>Track New Shipment</h3>": "<h3>\u0928\u0908 \u0916\u0947\u092a \u091f\u094d\u0930\u0948\u0915 \u0915\u0930\u0947\u0902</h3>",
+    "No deliveries yet.": "\u0905\u092d\u0940 \u0915\u094b\u0908 \u0921\u093f\u0932\u0940\u0935\u0930\u0940 \u0928\u0939\u0940\u0902\u0964",
+    "<h3>Recent Activities</h3>": "<h3>\u0939\u093e\u0932 \u0915\u0940 \u0917\u0924\u093f\u0935\u093f\u0927\u093f\u092f\u093e\u0901</h3>",
+    "No activity logged yet.": "\u0905\u092d\u0940 \u0915\u094b\u0908 \u0917\u0924\u093f\u0935\u093f\u0927\u093f \u0928\u0939\u0940\u0902\u0964",
+    "<h3>Top Sellers</h3>": "<h3>\u0938\u092c\u0938\u0947 \u091c\u094d\u092f\u093e\u0926\u093e \u092c\u093f\u0915\u0928\u0947 \u0935\u093e\u0932\u0947</h3>",
+    "<h3>Order Status</h3>": "<h3>\u0911\u0930\u094d\u0921\u0930 \u0938\u094d\u0925\u093f\u0924\u093f</h3>",
+    "<h3>Revenue Split</h3>": "<h3>\u0915\u092e\u093e\u0908 \u0915\u093e \u092c\u0901\u091f\u0935\u093e\u0930\u093e</h3>",
+    "<h3>Stock Alerts</h3>": "<h3>\u0938\u094d\u091f\u0949\u0915 \u091a\u0947\u0924\u093e\u0935\u0928\u0940</h3>",
+    "No low-stock items.": "\u0915\u094b\u0908 \u0915\u092e \u0938\u094d\u091f\u0949\u0915 \u0928\u0939\u0940\u0902\u0964",
+    "No sales yet.": "\u0905\u092d\u0940 \u0915\u094b\u0908 \u092c\u093f\u0915\u094d\u0930\u0940 \u0928\u0939\u0940\u0902\u0964",
+    "No revenue yet.": "\u0905\u092d\u0940 \u0915\u094b\u0908 \u0915\u092e\u093e\u0908 \u0928\u0939\u0940\u0902\u0964",
+    "No orders this month.": "\u0907\u0938 \u092e\u0939\u0940\u0928\u0947 \u0915\u094b\u0908 \u0911\u0930\u094d\u0921\u0930 \u0928\u0939\u0940\u0902\u0964",
+    "No orders yet.": "\u0905\u092d\u0940 \u0915\u094b\u0908 \u0911\u0930\u094d\u0921\u0930 \u0928\u0939\u0940\u0902\u0964",
+    "<h3>Customers Balance \u2014 This Month</h3>": "<h3>\u0917\u094d\u0930\u093e\u0939\u0915 \u092c\u0915\u093e\u092f\u093e \u2014 \u0907\u0938 \u092e\u0939\u0940\u0928\u0947</h3>",
+    "<h3>Top Selling Products \u2014 This Year</h3>": "<h3>\u0938\u092c\u0938\u0947 \u091c\u094d\u092f\u093e\u0926\u093e \u092c\u093f\u0915\u0928\u0947 \u0935\u093e\u0932\u0947 \u0909\u0924\u094d\u092a\u093e\u0926 \u2014 \u0907\u0938 \u0938\u093e\u0932</h3>",
+    "<h3>Recent Customer Orders</h3>": "<h3>\u0939\u093e\u0932 \u0915\u0947 \u0917\u094d\u0930\u093e\u0939\u0915 \u0911\u0930\u094d\u0921\u0930</h3>",
+    "<h3>Low Stock Alerts</h3>": "<h3>\u0915\u092e \u0938\u094d\u091f\u0949\u0915 \u091a\u0947\u0924\u093e\u0935\u0928\u0940</h3>",
+    "No low-stock items. All good.": "\u0915\u094b\u0908 \u0915\u092e \u0938\u094d\u091f\u0949\u0915 \u0928\u0939\u0940\u0902\u0964 \u0938\u092c \u0920\u0940\u0915 \u0939\u0948\u0964",
+    "No pending orders \u2014 everything is delivered.": "\u0915\u094b\u0908 \u092c\u093e\u0915\u0940 \u0911\u0930\u094d\u0921\u0930 \u0928\u0939\u0940\u0902 \u2014 \u0938\u092c \u0921\u093f\u0932\u0940\u0935\u0930 \u0939\u094b \u0917\u092f\u093e\u0964",
+    # --- dashboard insights / chips ---
+    "product(s) expire within 30 days": "\u0909\u0924\u094d\u092a\u093e\u0926 30 \u0926\u093f\u0928 \u092e\u0947\u0902 \u090f\u0915\u094d\u0938\u092a\u093e\u092f\u0930 \u0939\u094b\u0902\u0917\u0947",
+    "goes first": "\u092a\u0939\u0932\u0947 \u090f\u0915\u094d\u0938\u092a\u093e\u092f\u0930 \u0939\u094b\u0917\u093e",
+    "\u2014 reorder from": "\u2014 \u092b\u093f\u0930 \u0938\u0947 \u092e\u0901\u0917\u0935\u093e\u090f\u0902",
+    "order(s) still pending delivery": "\u0911\u0930\u094d\u0921\u0930 \u0921\u093f\u0932\u0940\u0935\u0930\u0940 \u0915\u0947 \u0932\u093f\u090f \u092c\u093e\u0915\u0940",
+    "earliest due": "\u0938\u092c\u0938\u0947 \u092a\u0939\u0932\u0947 \u0926\u0947\u092f",
+    "Best seller:": "\u0938\u092c\u0938\u0947 \u091c\u094d\u092f\u093e\u0926\u093e \u092c\u093f\u0915\u0928\u0947 \u0935\u093e\u0932\u093e:",
+    " sold</span>": " \u092c\u093f\u0915\u0947</span>",
+    "sold, ": "\u092c\u093f\u0915\u0947, ",
+    " revenue.": " \u0915\u092e\u093e\u0908\u0964",
+    "No alerts right now.": "\u0905\u092d\u0940 \u0915\u094b\u0908 \u091a\u0947\u0924\u093e\u0935\u0928\u0940 \u0928\u0939\u0940\u0902\u0964",
+    "New this week": "\u0907\u0938 \u0939\u092b\u094d\u0924\u0947 \u0928\u092f\u093e",
+    "vs prev 7 days": "\u092a\u093f\u091b\u0932\u0947 7 \u0926\u093f\u0928 \u0938\u0947",
+    "Revenue vs previous 7 days": "\u092a\u093f\u091b\u0932\u0947 7 \u0926\u093f\u0928 \u0915\u0940 \u0915\u092e\u093e\u0908 \u0938\u0947",
+    "No sales in the previous 7 days": "\u092a\u093f\u091b\u0932\u0947 7 \u0926\u093f\u0928 \u092e\u0947\u0902 \u0915\u094b\u0908 \u092c\u093f\u0915\u094d\u0930\u0940 \u0928\u0939\u0940\u0902",
+    # --- stock pills / status badges ---
+    "In stock</span>": "\u0938\u094d\u091f\u0949\u0915 \u092e\u0947\u0902</span>",
+    "In stock ": "\u0938\u094d\u091f\u0949\u0915 \u092e\u0947\u0902 ",
+    "Low stock</span>": "\u0915\u092e \u0938\u094d\u091f\u0949\u0915</span>",
+    "Low stock ": "\u0915\u092e \u0938\u094d\u091f\u0949\u0915 ",
+    "Out of stock</span>": "\u0938\u094d\u091f\u0949\u0915 \u0916\u0924\u094d\u092e</span>",
+    "Out of stock ": "\u0938\u094d\u091f\u0949\u0915 \u0916\u0924\u094d\u092e ",
+    "Delivered": "\u0921\u093f\u0932\u0940\u0935\u0930",
+    "Packed": "\u092a\u0948\u0915\u094d\u0921",
+    "Out for delivery": "\u0921\u093f\u0932\u0940\u0935\u0930\u0940 \u0915\u0947 \u0932\u093f\u090f \u0928\u093f\u0915\u0932\u093e",
+    "Received": "\u092a\u094d\u0930\u093e\u092a\u094d\u0924",
+    "Pending": "\u092c\u093e\u0915\u0940",
+    # --- table headers (context-wrapped) ---
+    "<th>Order</th>": "<th>\u0911\u0930\u094d\u0921\u0930</th>",
+    "<th>Customer</th>": "<th>\u0917\u094d\u0930\u093e\u0939\u0915</th>",
+    "<th>Product</th>": "<th>\u0909\u0924\u094d\u092a\u093e\u0926</th>",
+    "<th class='num'>Qty</th>": "<th class='num'>\u092e\u093e\u0924\u094d\u0930\u093e</th>",
+    "<th>Qty</th>": "<th>\u092e\u093e\u0924\u094d\u0930\u093e</th>",
+    "<th class='num'>Total</th>": "<th class='num'>\u0915\u0941\u0932</th>",
+    "<th>Total</th>": "<th>\u0915\u0941\u0932</th>",
+    "<th>Delivery</th>": "<th>\u0921\u093f\u0932\u0940\u0935\u0930\u0940</th>",
+    "<th>Status</th>": "<th>\u0938\u094d\u0925\u093f\u0924\u093f</th>",
+    "<th>Date</th>": "<th>\u0924\u093e\u0930\u0940\u0916</th>",
+    "<th>User</th>": "<th>\u0909\u092a\u092f\u094b\u0917\u0915\u0930\u094d\u0924\u093e</th>",
+    "<th>Action</th>": "<th>\u0915\u093e\u0930\u094d\u0930\u0935\u093e\u0908</th>",
+    "<th>Detail</th>": "<th>\u0935\u093f\u0935\u0930\u0923</th>",
+    "<th class='num'>Orders</th>": "<th class='num'>\u0911\u0930\u094d\u0921\u0930</th>",
+    "<th class='num'>Paid</th>": "<th class='num'>\u092d\u0941\u0917\u0924\u093e\u0928</th>",
+    "<th class='num'>Balance Due</th>": "<th class='num'>\u092c\u0915\u093e\u092f\u093e</th>",
+    "<th class='num'>Sold</th>": "<th class='num'>\u092c\u093f\u0915\u0947</th>",
+    "<th class='num'>Revenue</th>": "<th class='num'>\u0915\u092e\u093e\u0908</th>",
+    "<th class='num'>On Hand</th>": "<th class='num'>\u0939\u093e\u0925 \u092e\u0947\u0902</th>",
+    "<th>Category</th>": "<th>\u0936\u094d\u0930\u0947\u0923\u0940</th>",
+    "<th class='num'>Stock</th>": "<th class='num'>\u0938\u094d\u091f\u0949\u0915</th>",
+    "<th>Stock</th>": "<th>\u0938\u094d\u091f\u0949\u0915</th>",
+    "<th>Supplier</th>": "<th>\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e</th>",
+    "<th>Expiry</th>": "<th>\u090f\u0915\u094d\u0938\u092a\u093e\u092f\u0930\u0940</th>",
+    "<th>Price</th>": "<th>\u0915\u0940\u092e\u0924</th>",
+    "<th>Unit</th>": "<th>\u0907\u0915\u093e\u0908</th>",
+    "<th>ID</th>": "<th>\u0906\u0908\u0921\u0940</th>",
+    "<th>Products</th>": "<th>\u0909\u0924\u094d\u092a\u093e\u0926</th>",
+    "<th>Reason</th>": "<th>\u0915\u093e\u0930\u0923</th>",
+    "<th>Refund</th>": "<th>\u0930\u093f\u092b\u0902\u0921</th>",
+    "<th>By</th>": "<th>\u0915\u093f\u0938\u0928\u0947</th>",
+    "<th class='num'>Amount</th>": "<th class='num'>\u0930\u093e\u0936\u093f</th>",
+    "<th>Amount</th>": "<th>\u0930\u093e\u0936\u093f</th>",
+    "<th>Month</th>": "<th>\u092e\u0939\u0940\u0928\u093e</th>",
+    "<th class='num'>Cash In (Revenue)</th>": "<th class='num'>\u0928\u0915\u0926 \u0906\u092f\u093e (\u0915\u092e\u093e\u0908)</th>",
+    "<th class='num'>Cash Out (Purchases)</th>": "<th class='num'>\u0928\u0915\u0926 \u0917\u092f\u093e (\u0916\u0930\u0940\u0926)</th>",
+    "<th class='num'>Shop Expenses</th>": "<th class='num'>\u0926\u0941\u0915\u093e\u0928 \u0915\u0947 \u0916\u0930\u094d\u091a</th>",
+    "<th class='num'>Net</th>": "<th class='num'>\u0936\u0941\u0926\u094d\u0927</th>",
+    "<th class='num'>Taxable Value</th>": "<th class='num'>\u0915\u0930 \u092f\u094b\u0917\u094d\u092f \u092e\u0942\u0932\u094d\u092f</th>",
+    "<th class='num'>Total GST</th>": "<th class='num'>\u0915\u0941\u0932 GST</th>",
+    "<th>Code</th>": "<th>\u0915\u094b\u0921</th>",
+    "<th class='num'>Selling Price</th>": "<th class='num'>\u092c\u093f\u0915\u094d\u0930\u0940 \u092e\u0942\u0932\u094d\u092f</th>",
+    "<th class='num'>Cost Price</th>": "<th class='num'>\u0932\u093e\u0917\u0924 \u092e\u0942\u0932\u094d\u092f</th>",
+    "<th>Barcode / QR</th>": "<th>\u092c\u093e\u0930\u0915\u094b\u0921 / QR</th>",
+    "<th class='num'>Units Sold</th>": "<th class='num'>\u092c\u093f\u0915\u0940 \u0907\u0915\u093e\u0907\u092f\u093e\u0901</th>",
+    "<th class='num'>Cost</th>": "<th class='num'>\u0932\u093e\u0917\u0924</th>",
+    "<th class='num'>Gross Profit</th>": "<th class='num'>\u0938\u0915\u0932 \u0932\u093e\u092d</th>",
+    "<th class='num'>Purchases</th>": "<th class='num'>\u0916\u0930\u0940\u0926</th>",
+    "<th class='num'>Shop Exp.</th>": "<th class='num'>\u0926\u0941\u0915\u093e\u0928 \u0916\u0930\u094d\u091a</th>",
+    "<th class='num'>Net Profit</th>": "<th class='num'>\u0936\u0941\u0926\u094d\u0927 \u0932\u093e\u092d</th>",
+    "<b>Total</b>": "<b>\u0915\u0941\u0932</b>",
+    "<th>Note</th>": "<th>\u091f\u093f\u092a\u094d\u092a\u0923\u0940</th>",
+    # --- products page ---
+    "<h2>Product Details</h2>": "<h2>\u0909\u0924\u094d\u092a\u093e\u0926 \u0935\u093f\u0935\u0930\u0923</h2>",
+    "Products, price and stock. Click a row for details. Add a product, or update stock from Purchase.": "\u0909\u0924\u094d\u092a\u093e\u0926, \u0915\u0940\u092e\u0924 \u0914\u0930 \u0938\u094d\u091f\u0949\u0915\u0964 \u0935\u093f\u0935\u0930\u0923 \u0915\u0947 \u0932\u093f\u090f \u092a\u0902\u0915\u094d\u0924\u093f \u092a\u0930 \u0915\u094d\u0932\u093f\u0915 \u0915\u0930\u0947\u0902\u0964 \u0909\u0924\u094d\u092a\u093e\u0926 \u091c\u094b\u0921\u093c\u0947\u0902, \u092f\u093e \u0916\u0930\u0940\u0926 \u0938\u0947 \u0938\u094d\u091f\u0949\u0915 \u0905\u092a\u0921\u0947\u091f \u0915\u0930\u0947\u0902\u0964",
+    "Search products...": "\u0909\u0924\u094d\u092a\u093e\u0926 \u0916\u094b\u091c\u0947\u0902...",
+    "All categories": "\u0938\u092d\u0940 \u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901",
+    ">Filter</button>": ">\u091b\u093e\u0901\u091f\u0947\u0902</button>",
+    "Filter this table...": "\u0907\u0938 \u0924\u093e\u0932\u093f\u0915\u093e \u0915\u094b \u091b\u093e\u0901\u091f\u0947\u0902...",
+    "CSV Import": "CSV \u0906\u092f\u093e\u0924",
+    "Print Labels": "\u0932\u0947\u092c\u0932 \u092a\u094d\u0930\u093f\u0902\u091f \u0915\u0930\u0947\u0902",
+    "Low-Stock Labels": "\u0915\u092e \u0938\u094d\u091f\u0949\u0915 \u0932\u0947\u092c\u0932",
+    "Low Stock Only": "\u0938\u093f\u0930\u094d\u092b \u0915\u092e \u0938\u094d\u091f\u0949\u0915",
+    "Back to Products": "\u0909\u0924\u094d\u092a\u093e\u0926\u094b\u0902 \u092a\u0930 \u0935\u093e\u092a\u0938",
+    "No products match.": "\u0915\u094b\u0908 \u0909\u0924\u094d\u092a\u093e\u0926 \u0928\u0939\u0940\u0902 \u092e\u093f\u0932\u093e\u0964",
+    "No products to label.": "\u0932\u0947\u092c\u0932 \u0915\u0947 \u0932\u093f\u090f \u0915\u094b\u0908 \u0909\u0924\u094d\u092a\u093e\u0926 \u0928\u0939\u0940\u0902\u0964",
+    "<h3>Add Product</h3>": "<h3>\u0909\u0924\u094d\u092a\u093e\u0926 \u091c\u094b\u0921\u093c\u0947\u0902</h3>",
+    "Add Product": "\u0909\u0924\u094d\u092a\u093e\u0926 \u091c\u094b\u0921\u093c\u0947\u0902",
+    "Product Name": "\u0909\u0924\u094d\u092a\u093e\u0926 \u0915\u093e \u0928\u093e\u092e",
+    "Selling Price (&#8377;)": "\u092c\u093f\u0915\u094d\u0930\u0940 \u092e\u0942\u0932\u094d\u092f (&#8377;)",
+    "Cost Price (&#8377;)": "\u0932\u093e\u0917\u0924 \u092e\u0942\u0932\u094d\u092f (&#8377;)",
+    "Opening Stock": "\u0936\u0941\u0930\u0941\u0906\u0924\u0940 \u0938\u094d\u091f\u0949\u0915",
+    "Expiry Date": "\u090f\u0915\u094d\u0938\u092a\u093e\u092f\u0930\u0940 \u0924\u093e\u0930\u0940\u0916",
+    "Description": "\u0935\u093f\u0935\u0930\u0923",
+    "Save Changes": "\u092c\u0926\u0932\u093e\u0935 \u0938\u0939\u0947\u091c\u0947\u0902",
+    ">Cancel</a>": ">\u0930\u0926\u094d\u0926 \u0915\u0930\u0947\u0902</a>",
+    "Edit Product": "\u0909\u0924\u094d\u092a\u093e\u0926 \u092c\u0926\u0932\u0947\u0902",
+    ">Edit</a>": ">\u092c\u0926\u0932\u0947\u0902</a>",
+    ">Delete</button>": ">\u0939\u091f\u093e\u090f\u0902</button>",
+    # --- reports page ---
+    "<h2>Reports &amp; Analytics</h2>": "<h2>\u0930\u093f\u092a\u094b\u0930\u094d\u091f \u0914\u0930 \u0935\u093f\u0936\u094d\u0932\u0947\u0937\u0923</h2>",
+    "Profit &amp; loss, best sellers, monthly sales and purchase-vs-sales \u2014 all from live shop data.": "\u0932\u093e\u092d-\u0939\u093e\u0928\u093f, \u0938\u092c\u0938\u0947 \u091c\u094d\u092f\u093e\u0926\u093e \u092c\u093f\u0915\u0928\u0947 \u0935\u093e\u0932\u0947, \u092e\u093e\u0938\u093f\u0915 \u092c\u093f\u0915\u094d\u0930\u0940 \u0914\u0930 \u0916\u0930\u0940\u0926-\u092c\u0928\u093e\u092e-\u092c\u093f\u0915\u094d\u0930\u0940 \u2014 \u0938\u092c \u0926\u0941\u0915\u093e\u0928 \u0915\u0947 \u0932\u093e\u0907\u0935 \u0921\u0947\u091f\u093e \u0938\u0947\u0964",
+    '<div class="lbl">Gross Profit</div>': '<div class="lbl">\u0938\u0915\u0932 \u0932\u093e\u092d</div>',
+    '<div class="lbl">Shop Expenses</div>': '<div class="lbl">\u0926\u0941\u0915\u093e\u0928 \u0915\u0947 \u0916\u0930\u094d\u091a</div>',
+    '<div class="lbl">Net Profit</div>': '<div class="lbl">\u0936\u0941\u0926\u094d\u0927 \u0932\u093e\u092d</div>',
+    "Last 6 months": "\u092a\u093f\u091b\u0932\u0947 6 \u092e\u0939\u0940\u0928\u0947",
+    "Rent, bills, salary \u2014 recorded, last 6 months": "\u0915\u093f\u0930\u093e\u092f\u093e, \u092c\u093f\u091c\u0932\u0940, \u0935\u0947\u0924\u0928 \u2014 \u0926\u0930\u094d\u091c, \u092a\u093f\u091b\u0932\u0947 6 \u092e\u0939\u0940\u0928\u0947",
+    "<h3>Profit &amp; Loss \u2014 Monthly</h3>": "<h3>\u0932\u093e\u092d-\u0939\u093e\u0928\u093f \u2014 \u092e\u093e\u0938\u093f\u0915</h3>",
+    "Gross profit is revenue minus cost price. Net profit also subtracts recorded shop expenses. Purchases (stock bought) are shown separately.": "\u0938\u0915\u0932 \u0932\u093e\u092d = \u0915\u092e\u093e\u0908 \u0918\u091f\u093e \u0932\u093e\u0917\u0924\u0964 \u0936\u0941\u0926\u094d\u0927 \u0932\u093e\u092d \u092e\u0947\u0902 \u0926\u0930\u094d\u091c \u0926\u0941\u0915\u093e\u0928 \u0916\u0930\u094d\u091a \u092d\u0940 \u0918\u091f\u0924\u0947 \u0939\u0948\u0902\u0964 \u0916\u0930\u0940\u0926 (\u0916\u0930\u0940\u0926\u093e \u0938\u094d\u091f\u0949\u0915) \u0905\u0932\u0917 \u0926\u093f\u0916\u093e\u092f\u093e \u091c\u093e\u0924\u093e \u0939\u0948\u0964",
+    "<h3>Monthly Sales Comparison</h3>": "<h3>\u092e\u093e\u0938\u093f\u0915 \u092c\u093f\u0915\u094d\u0930\u0940 \u0924\u0941\u0932\u0928\u093e</h3>",
+    "<h3>Purchase vs Sales</h3>": "<h3>\u0916\u0930\u0940\u0926 \u092c\u0928\u093e\u092e \u092c\u093f\u0915\u094d\u0930\u0940</h3>",
+    "<h3>Best-Selling Products</h3>": "<h3>\u0938\u092c\u0938\u0947 \u091c\u094d\u092f\u093e\u0926\u093e \u092c\u093f\u0915\u0928\u0947 \u0935\u093e\u0932\u0947 \u0909\u0924\u094d\u092a\u093e\u0926</h3>",
+    "<h3>Cash Book</h3>": "<h3>\u0930\u094b\u0915\u0921 \u092c\u0939\u0940</h3>",
+    "Cash in from delivered orders and recorded payments; cash out from purchases and recorded shop expenses. Net is revenue minus purchases and shop expenses for the period.": "\u0921\u093f\u0932\u0940\u0935\u0930 \u0911\u0930\u094d\u0921\u0930\u094b\u0902 \u0914\u0930 \u0926\u0930\u094d\u091c \u092d\u0941\u0917\u0924\u093e\u0928\u094b\u0902 \u0938\u0947 \u0928\u0915\u0926 \u0906\u092f\u093e; \u0916\u0930\u0940\u0926 \u0914\u0930 \u0926\u0930\u094d\u091c \u0926\u0941\u0915\u093e\u0928 \u0916\u0930\u094d\u091a\u094b\u0902 \u0938\u0947 \u0928\u0915\u0926 \u0917\u092f\u093e\u0964 \u0936\u0941\u0926\u094d\u0927 = \u0915\u092e\u093e\u0908 \u0918\u091f\u093e \u0916\u0930\u0940\u0926 \u0914\u0930 \u0926\u0941\u0915\u093e\u0928 \u0916\u0930\u094d\u091a\u0964",
+    "Export P&amp;L as CSV (Excel)": "P&amp;L CSV \u0928\u093f\u0930\u094d\u092f\u093e\u0924 \u0915\u0930\u0947\u0902 (Excel)",
+    "Export Report as PDF": "\u0930\u093f\u092a\u094b\u0930\u094d\u091f PDF \u0928\u093f\u0930\u094d\u092f\u093e\u0924 \u0915\u0930\u0947\u0902",
+    ">Print</button>": ">\u092a\u094d\u0930\u093f\u0902\u091f \u0915\u0930\u0947\u0902</button>",
+    # --- returns ---
+    "<h2>Returns &amp; Refunds</h2>": "<h2>\u0935\u093e\u092a\u0938\u0940 \u0914\u0930 \u0930\u093f\u092b\u0902\u0921</h2>",
+    "Returned items go back into stock and the refund is recorded. Staff can record returns; only an admin can delete a return record.": "\u0935\u093e\u092a\u0938\u0940 \u0935\u093e\u0932\u0947 \u0938\u093e\u092e\u093e\u0928 \u0938\u094d\u091f\u0949\u0915 \u092e\u0947\u0902 \u0935\u093e\u092a\u0938 \u091c\u093e\u0924\u0947 \u0939\u0948\u0902 \u0914\u0930 \u0930\u093f\u092b\u0902\u0921 \u0926\u0930\u094d\u091c \u0939\u094b\u0924\u093e \u0939\u0948\u0964 \u0915\u0930\u094d\u092e\u091a\u093e\u0930\u0940 \u0935\u093e\u092a\u0938\u0940 \u0926\u0930\u094d\u091c \u0915\u0930 \u0938\u0915\u0924\u0947 \u0939\u0948\u0902; \u0938\u093f\u0930\u094d\u092b \u090f\u0921\u092e\u093f\u0928 \u0935\u093e\u092a\u0938\u0940 \u0930\u093f\u0915\u0949\u0930\u094d\u0921 \u0939\u091f\u093e \u0938\u0915\u0924\u093e \u0939\u0948\u0964",
+    "<h3>Record a Return</h3>": "<h3>\u0935\u093e\u092a\u0938\u0940 \u0926\u0930\u094d\u091c \u0915\u0930\u0947\u0902</h3>",
+    "Quantity to Return": "\u0935\u093e\u092a\u0938\u0940 \u0915\u0940 \u092e\u093e\u0924\u094d\u0930\u093e",
+    "Refund is calculated automatically: unit price x qty, less the proportional share of the order discount.": "\u0930\u093f\u092b\u0902\u0921 \u0905\u092a\u0928\u0947 \u0906\u092a \u0928\u093f\u0915\u0932\u0924\u093e \u0939\u0948: \u0907\u0915\u093e\u0908 \u0915\u0940\u092e\u0924 \u00d7 \u092e\u093e\u0924\u094d\u0930\u093e, \u0911\u0930\u094d\u0921\u0930 \u091b\u0942\u091f \u0915\u093e \u0906\u0928\u0941\u092a\u093e\u0924\u093f\u0915 \u0939\u093f\u0938\u094d\u0938\u093e \u0918\u091f\u093e\u0915\u0930\u0964",
+    "Record Return": "\u0935\u093e\u092a\u0938\u0940 \u0926\u0930\u094d\u091c \u0915\u0930\u0947\u0902",
+    "No returns recorded yet.": "\u0905\u092d\u0940 \u0915\u094b\u0908 \u0935\u093e\u092a\u0938\u0940 \u0926\u0930\u094d\u091c \u0928\u0939\u0940\u0902\u0964",
+    # --- expenses ---
+    "<h2>Shop Expenses</h2>": "<h2>\u0926\u0941\u0915\u093e\u0928 \u0915\u0947 \u0916\u0930\u094d\u091a</h2>",
+    "Rent, electricity, salary and other running costs. Recorded expenses flow into the P&amp;L report \u2014 net profit is revenue minus cost price and these expenses. Only an admin can delete an expense.": "\u0915\u093f\u0930\u093e\u092f\u093e, \u092c\u093f\u091c\u0932\u0940, \u0935\u0947\u0924\u0928 \u0914\u0930 \u0905\u0928\u094d\u092f \u091a\u0932 \u0930\u0939\u0947 \u0916\u0930\u094d\u091a\u0964 \u0926\u0930\u094d\u091c \u0916\u0930\u094d\u091a P&amp;L \u0930\u093f\u092a\u094b\u0930\u094d\u091f \u092e\u0947\u0902 \u091c\u093e\u0924\u0947 \u0939\u0948\u0902 \u2014 \u0936\u0941\u0926\u094d\u0927 \u0932\u093e\u092d = \u0915\u092e\u093e\u0908 \u0918\u091f\u093e \u0932\u093e\u0917\u0924 \u0914\u0930 \u092f\u0947 \u0916\u0930\u094d\u091a\u0964 \u0938\u093f\u0930\u094d\u092b \u090f\u0921\u092e\u093f\u0928 \u0916\u0930\u094d\u091a \u0939\u091f\u093e \u0938\u0915\u0924\u093e \u0939\u0948\u0964",
+    '<div class="lbl">All Recorded Expenses</div>': '<div class="lbl">\u0938\u092d\u0940 \u0926\u0930\u094d\u091c \u0916\u0930\u094d\u091a</div>',
+    '<div class="lbl">This Month</div>': '<div class="lbl">\u0907\u0938 \u092e\u0939\u0940\u0928\u0947</div>',
+    "All time": "\u0938\u092d\u0940 \u0938\u092e\u092f",
+    "Recorded expenses": "\u0926\u0930\u094d\u091c \u0916\u0930\u094d\u091a",
+    "<h3>Record an Expense</h3>": "<h3>\u0916\u0930\u094d\u091a \u0926\u0930\u094d\u091c \u0915\u0930\u0947\u0902</h3>",
+    "Record Expense": "\u0916\u0930\u094d\u091a \u0926\u0930\u094d\u091c \u0915\u0930\u0947\u0902",
+    "No expenses recorded yet.": "\u0905\u092d\u0940 \u0915\u094b\u0908 \u0916\u0930\u094d\u091a \u0926\u0930\u094d\u091c \u0928\u0939\u0940\u0902\u0964",
+    "Amount (&#8377;)": "\u0930\u093e\u0936\u093f (&#8377;)",
+    # --- GST report ---
+    "CGST 9% + SGST 9% collected on delivered orders, month by month. Matches the per-invoice GST math exactly.": "\u0921\u093f\u0932\u0940\u0935\u0930 \u0911\u0930\u094d\u0921\u0930\u094b\u0902 \u092a\u0930 CGST 9% + SGST 9% \u0935\u0938\u0942\u0932\u093e \u0917\u092f\u093e, \u092e\u0939\u0940\u0928\u0947 \u0915\u0947 \u0939\u093f\u0938\u093e\u092c \u0938\u0947\u0964 \u092a\u094d\u0930\u0924\u093f-\u092c\u093f\u0932 GST \u0917\u0923\u0928\u093e \u0938\u0947 \u092c\u093f\u0932\u0915\u0941\u0932 \u092e\u0947\u0932 \u0916\u093e\u0924\u093e \u0939\u0948\u0964",
+    '<div class="lbl">Taxable Value</div>': '<div class="lbl">\u0915\u0930 \u092f\u094b\u0917\u094d\u092f \u092e\u0942\u0932\u094d\u092f</div>',
+    '<div class="lbl">CGST Collected (9%)</div>': '<div class="lbl">CGST \u0935\u0938\u0942\u0932\u093e (9%)</div>',
+    '<div class="lbl">SGST Collected (9%)</div>': '<div class="lbl">SGST \u0935\u0938\u0942\u0932\u093e (9%)</div>',
+    '<div class="lbl">Total GST (18%)</div>': '<div class="lbl">\u0915\u0941\u0932 GST (18%)</div>',
+    "Delivered sales": "\u0921\u093f\u0932\u0940\u0935\u0930 \u092c\u093f\u0915\u094d\u0930\u0940",
+    "All months": "\u0938\u092d\u0940 \u092e\u0939\u0940\u0928\u0947",
+    "Export GST as CSV (Excel)": "GST CSV \u0928\u093f\u0930\u094d\u092f\u093e\u0924 \u0915\u0930\u0947\u0902 (Excel)",
+    "Back to Reports": "\u0930\u093f\u092a\u094b\u0930\u094d\u091f \u092a\u0930 \u0935\u093e\u092a\u0938",
+    "No delivered orders yet \u2014 no GST collected.": "\u0905\u092d\u0940 \u0915\u094b\u0908 \u0921\u093f\u0932\u0940\u0935\u0930 \u0911\u0930\u094d\u0921\u0930 \u0928\u0939\u0940\u0902 \u2014 \u0915\u094b\u0908 GST \u0928\u0939\u0940\u0902\u0964",
+    "GST Summary": "GST \u0938\u093e\u0930\u093e\u0902\u0936",
+    # --- labels page ---
+    "Cut-out shelf labels with barcode. Use the browser Print button \u2014 sidebar and buttons are hidden on paper.": "\u092c\u093e\u0930\u0915\u094b\u0921 \u0935\u093e\u0932\u0947 \u0915\u093e\u091f\u0928\u0947 \u092f\u094b\u0917\u094d\u092f \u0936\u0947\u0932\u094d\u092b \u0932\u0947\u092c\u0932\u0964 \u092c\u094d\u0930\u093e\u0909\u091c\u093c\u0930 \u0915\u093e Print \u092c\u091f\u0928 \u0907\u0938\u094d\u0924\u0947\u092e\u093e\u0932 \u0915\u0930\u0947\u0902 \u2014 \u0938\u093e\u0907\u0921\u092c\u093e\u0930 \u0914\u0930 \u092c\u091f\u0928 \u0915\u093e\u0917\u091c\u093c \u092a\u0930 \u091b\u093f\u092a \u091c\u093e\u0924\u0947 \u0939\u0948\u0902\u0964",
+    # --- settings page ---
+    "<h2>Settings</h2>": "<h2>\u0938\u0947\u091f\u093f\u0902\u0917\u094d\u0938</h2>",
+    "Shop details used across the app \u2014 the name on invoices and the UPI ID for payment QR codes.": "\u092a\u0942\u0930\u0947 \u0910\u092a \u092e\u0947\u0902 \u0907\u0938\u094d\u0924\u0947\u092e\u093e\u0932 \u0939\u094b\u0928\u0947 \u0935\u093e\u0932\u0940 \u0926\u0941\u0915\u093e\u0928 \u0915\u0940 \u091c\u093e\u0928\u0915\u093e\u0930\u0940 \u2014 \u092c\u093f\u0932\u094b\u0902 \u092a\u0930 \u0928\u093e\u092e \u0914\u0930 \u092d\u0941\u0917\u0924\u093e\u0928 QR \u0915\u0947 \u0932\u093f\u090f UPI ID\u0964",
+    "UPI QR status": "UPI QR \u0938\u094d\u0925\u093f\u0924\u093f",
+    "Shop Name": "\u0926\u0941\u0915\u093e\u0928 \u0915\u093e \u0928\u093e\u092e",
+    "The UPI ID is shown on every invoice as a scannable QR code with the invoice total. Leave it blank to hide the QR.": "UPI ID \u0939\u0930 \u092c\u093f\u0932 \u092a\u0930 \u092c\u093f\u0932 \u0915\u0940 \u0915\u0941\u0932 \u0930\u093e\u0936\u093f \u0915\u0947 \u0938\u093e\u0925 \u0938\u094d\u0915\u0948\u0928 \u0915\u0930\u0928\u0947 \u092f\u094b\u0917\u094d\u092f QR \u0915\u094b\u0921 \u0915\u0947 \u0930\u0942\u092a \u092e\u0947\u0902 \u0926\u093f\u0916\u0924\u093e \u0939\u0948\u0964 QR \u091b\u093f\u092a\u093e\u0928\u0947 \u0915\u0947 \u0932\u093f\u090f \u0916\u093e\u0932\u0940 \u091b\u094b\u0921\u093c \u0926\u0947\u0902\u0964",
+    "Only an admin can change settings.": "\u0938\u093f\u0930\u094d\u092b \u090f\u0921\u092e\u093f\u0928 \u0938\u0947\u091f\u093f\u0902\u0917\u094d\u0938 \u092c\u0926\u0932 \u0938\u0915\u0924\u093e \u0939\u0948\u0964",
+    "Save Settings": "\u0938\u0947\u091f\u093f\u0902\u0917\u094d\u0938 \u0938\u0939\u0947\u091c\u0947\u0902",
+    "Payment QR is ON \u2014 invoices show a scannable UPI QR for ": "\u092d\u0941\u0917\u0924\u093e\u0928 QR \u091a\u093e\u0932\u0942 \u0939\u0948 \u2014 \u092c\u093f\u0932\u094b\u0902 \u092a\u0930 \u0938\u094d\u0915\u0948\u0928 \u0915\u0930\u0928\u0947 \u092f\u094b\u0917\u094d\u092f UPI QR \u0926\u093f\u0916\u0924\u093e \u0939\u0948: ",
+    "No UPI ID saved yet \u2014 invoices show a hint instead of a payment QR.": "\u0905\u092d\u0940 \u0915\u094b\u0908 UPI ID \u0928\u0939\u0940\u0902 \u2014 \u092c\u093f\u0932\u094b\u0902 \u092a\u0930 \u092d\u0941\u0917\u0924\u093e\u0928 QR \u0915\u0940 \u091c\u0917\u0939 \u0938\u0902\u0915\u0947\u0924 \u0926\u093f\u0916\u0924\u093e \u0939\u0948\u0964",
+    # --- categories page ---
+    "<h2>Category Details</h2>": "<h2>\u0936\u094d\u0930\u0947\u0923\u0940 \u0935\u093f\u0935\u0930\u0923</h2>",
+    "All product categories.": "\u0938\u092d\u0940 \u0909\u0924\u094d\u092a\u093e\u0926 \u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901\u0964",
+    "New category name, e.g. Footwear": "\u0928\u0908 \u0936\u094d\u0930\u0947\u0923\u0940 \u0915\u093e \u0928\u093e\u092e, \u091c\u0948\u0938\u0947 \u091c\u0942\u0924\u0947",
+    "Add Category": "\u0936\u094d\u0930\u0947\u0923\u0940 \u091c\u094b\u0921\u093c\u0947\u0902",
+    # --- generic bare words (applied last: longest fragments first) ---
+    "Suppliers": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e",
+    "Supplier": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e",
+    "Customers": "\u0917\u094d\u0930\u093e\u0939\u0915",
+    "Customer": "\u0917\u094d\u0930\u093e\u0939\u0915",
+    "Category": "\u0936\u094d\u0930\u0947\u0923\u0940",
+    "Orders": "\u0911\u0930\u094d\u0921\u0930",
+    "Order": "\u0911\u0930\u094d\u0921\u0930",
+    "Revenue": "\u0915\u092e\u093e\u0908",
+    "Stock": "\u0938\u094d\u091f\u0949\u0915",
+    # --- stock audit ---
+    "<h2>Stock Audit</h2>": "<h2>\u0938\u094d\u091f\u0949\u0915 \u0911\u0921\u093f\u091f</h2>",
+    "Count the physical stock, compare it with the system stock, and apply the differences. Applying writes stock-history and activity-log entries.": "\u092d\u094c\u0924\u093f\u0915 \u0938\u094d\u091f\u0949\u0915 \u0917\u093f\u0928\u0947\u0902, \u0938\u093f\u0938\u094d\u091f\u092e \u0938\u094d\u091f\u0949\u0915 \u0938\u0947 \u092e\u093f\u0932\u093e\u090f\u0902, \u0914\u0930 \u0905\u0902\u0924\u0930 \u0932\u093e\u0917\u0942 \u0915\u0930\u0947\u0902\u0964 \u0932\u093e\u0917\u0942 \u0915\u0930\u0928\u0947 \u092a\u0930 \u0938\u094d\u091f\u0949\u0915 \u0907\u0924\u093f\u0939\u093e\u0938 \u0914\u0930 \u0917\u0924\u093f\u0935\u093f\u0927\u093f \u0932\u0949\u0917 \u092e\u0947\u0902 \u0926\u0930\u094d\u091c \u0939\u094b\u0924\u093e \u0939\u0948\u0964",
+    "<h3>Start a New Audit</h3>": "<h3>\u0928\u092f\u093e \u0911\u0921\u093f\u091f \u0936\u0941\u0930\u0942 \u0915\u0930\u0947\u0902</h3>",
+    "Start Audit": "\u0911\u0921\u093f\u091f \u0936\u0941\u0930\u0942 \u0915\u0930\u0947\u0902",
+    "No audit sessions yet.": "\u0905\u092d\u0940 \u0915\u094b\u0908 \u0911\u0921\u093f\u091f \u0938\u0924\u094d\u0930 \u0928\u0939\u0940\u0902\u0964",
+    "Continue": "\u091c\u093e\u0930\u0940 \u0930\u0916\u0947\u0902",
+    "<th>Started</th>": "<th>\u0936\u0941\u0930\u0942</th>",
+    "<th class='num'>Counted</th>": "<th class='num'>\u0917\u093f\u0928\u0947 \u0917\u090f</th>",
+    "<th class='num'>Differ</th>": "<th class='num'>\u0905\u0902\u0924\u0930 \u0935\u093e\u0932\u0947</th>",
+    " counted": " \u0917\u093f\u0928\u0947 \u0917\u090f",
+    " differ": " \u0905\u0902\u0924\u0930 \u0935\u093e\u0932\u0947",
+    "<h3>Find Product by Code</h3>": "<h3>\u0915\u094b\u0921 \u0938\u0947 \u0909\u0924\u094d\u092a\u093e\u0926 \u0916\u094b\u091c\u0947\u0902</h3>",
+    "Find": "\u0916\u094b\u091c\u0947\u0902",
+    "Save Counts": "\u0917\u093f\u0928\u0924\u0940 \u0938\u0939\u0947\u091c\u0947\u0902",
+    "Apply Adjustments &amp; Close": "\u0938\u092e\u093e\u092f\u094b\u091c\u0928 \u0932\u093e\u0917\u0942 \u0915\u0930\u0947\u0902 \u0914\u0930 \u092c\u0902\u0926 \u0915\u0930\u0947\u0902",
+    "Back to Audits": "\u0911\u0921\u093f\u091f \u092a\u0930 \u0935\u093e\u092a\u0938",
+    "<th class='num'>System</th>": "<th class='num'>\u0938\u093f\u0938\u094d\u091f\u092e</th>",
+    "<th class='num'>Difference</th>": "<th class='num'>\u0905\u0902\u0924\u0930</th>",
+    "Counts are compared with the system stock shown; differences are applied only when you press Apply.": "\u0917\u093f\u0928\u0924\u0940 \u0915\u0940 \u0924\u0941\u0932\u0928\u093e \u0926\u093f\u0916\u093e\u090f \u0917\u090f \u0938\u093f\u0938\u094d\u091f\u092e \u0938\u094d\u091f\u0949\u0915 \u0938\u0947 \u0939\u094b\u0924\u0940 \u0939\u0948; \u0905\u0902\u0924\u0930 \u0938\u093f\u0930\u094d\u092b \u0924\u092d\u0940 \u0932\u093e\u0917\u0942 \u0939\u094b\u0924\u093e \u0939\u0948 \u091c\u092c \u0906\u092a Apply \u0926\u092c\u093e\u0924\u0947 \u0939\u0948\u0902\u0964",
+}
+
+
+def _i18n_body(text, table):
+    """Exact-fragment replacement, longest fragments first, so a short
+    word can never clobber a longer phrase that contains it."""
+    for en in sorted(table, key=len, reverse=True):
+        if en in text:
+            text = text.replace(en, table[en])
+    return text
+
+
 LAYOUT = """
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#16365c">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <title>Sales and Inventory - {{ title }}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -733,6 +1661,7 @@ LAYOUT = """
 [data-theme="dark"] .top-search input { background: transparent; }
 [data-theme="dark"] .bell, [data-theme="dark"] .theme-toggle { background: var(--surface); }
 [data-theme="dark"] .signout { background: var(--surface); }
+[data-theme="dark"] .lang-toggle { background: var(--surface); }
 [data-theme="dark"] .btn-ghost { background: var(--surface); }
 [data-theme="dark"] .btn-danger { background: #450a0a; color: #fca5a5; }
 [data-theme="dark"] .btn-danger:hover { background: #7f1d1d; }
@@ -782,6 +1711,8 @@ a:hover { text-decoration: underline; }
 .topbar .user small { display: block; font-size: 11.5px; color: var(--muted); }
 .signout { font-size: 13px; font-weight: 600; color: var(--ink-soft); background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 7px 14px; text-decoration: none; flex-shrink: 0; white-space: nowrap; }
 .signout:hover { border-color: #c7cde0; color: var(--ink); text-decoration: none; }
+.lang-toggle { font-size: 13px; font-weight: 600; color: var(--ink-soft); background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; text-decoration: none; flex-shrink: 0; white-space: nowrap; }
+.lang-toggle:hover { border-color: #c7cde0; color: var(--ink); text-decoration: none; }
 .top-search { display: flex; align-items: center; gap: 8px; background: #f1f5f9; border: 1px solid var(--line); border-radius: 999px; padding: 6px 8px 6px 13px; width: 250px; transition: border-color .18s ease, box-shadow .18s ease, background .18s ease; }
 .top-search svg { width: 15px; height: 15px; color: #94a3b8; flex-shrink: 0; }
 .top-search input { border: none; background: transparent; padding: 0; font-size: 13.5px; width: 100%; min-width: 0; }
@@ -864,6 +1795,7 @@ label input { margin-top: 6px; width: 100%; }
 .flash { padding: 12px 14px; border-radius: 12px; font-size: 14px; margin-bottom: 16px; background: #eff6ff; color: #1e40af; border: 1px solid #dbeafe; border-left: 4px solid var(--brand-1); }
 .flash.error { background: #fef2f2; color: #991b1b; border-color: #fee2e2; border-left-color: #dc2626; }
 .low { color: #dc2626; font-weight: 700; }
+.audit-hit td { background: #fef9c3; }
 .muted { color: var(--muted); font-size: 13px; }
 
 /* ---------- login / auth ---------- */
@@ -971,12 +1903,20 @@ th.sortable:hover { color: var(--ink); }
   .dash-grid { grid-template-columns: minmax(0, 1fr); }
   .cards-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.labels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.label-card { border: 1px dashed #94a3b8; border-radius: 10px; padding: 14px 10px; text-align: center; break-inside: avoid; }
+.label-card .label-name { font-weight: 700; font-size: 14px; }
+.label-card .label-price { font-size: 17px; font-weight: 800; margin-top: 4px; }
+.label-card .label-code { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.label-card svg { max-width: 190px; width: 100%; height: auto; }
 @media print {
   .sidebar, .topbar, .detail-panel, .detail-backdrop, .no-print { display: none !important; }
   .layout { display: block; }
   body { background: #fff; }
   .print-only { display: block !important; }
   .panel, .card { box-shadow: none; break-inside: avoid; }
+  .labels { grid-template-columns: repeat(3, 1fr); }
+  .label-card { border: 1px solid #334155; }
 }
 
 /* ---------- responsive ---------- */
@@ -1014,6 +1954,23 @@ th.sortable:hover { color: var(--ink); }
   .panel { padding: 16px; }
   .topbar .user { display: none; }
 }
+/* Barcode scanner modal (camera). Markup + JS live only on the Products
+   and New Sale pages; these styles are inert elsewhere. */
+.scan-modal { position: fixed; inset: 0; z-index: 90; display: none; align-items: flex-start; justify-content: center; padding: 18px; background: rgba(15,23,42,.55); }
+.scan-modal.open { display: flex; }
+.scan-card { background: var(--surface); color: var(--ink); border-radius: 16px; box-shadow: 0 18px 50px rgba(2,6,23,.28); width: min(480px, 100%); max-height: calc(100vh - 36px); overflow: auto; padding: 18px; }
+.scan-card h3 { margin: 0; }
+#scan-reader { width: 100%; min-height: 220px; border-radius: 12px; overflow: hidden; background: #0f172a; }
+#scan-reader video { width: 100% !important; }
+.scan-error { color: #b42318; font-weight: 600; }
+.scan-manual { margin-top: 12px; }
+.scan-manual label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.scan-manual input { flex: 1; min-width: 0; }
+.scan-found, .scan-notfound { margin-top: 14px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 12px; background: var(--bg); }
+.scan-stock-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 10px; }
+.scan-stock-form .field { flex: 1; min-width: 120px; }
+.scan-stock-form button { margin: 0; }
+@media (max-width: 480px) { .scan-modal { padding: 10px; } .scan-card { padding: 14px; } }
 </style></head>
 <body>
 <div class="layout">
@@ -1026,33 +1983,37 @@ th.sortable:hover { color: var(--ink); }
         <div class="brand-sub">Enterprise Edition</div>
       </div>
     </div>
-    <a href="/" class="{{ 'active' if active=='dashboard' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Dashboard</a>
-    <h3>SALES</h3>
-    <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>New Sale</a>
-    <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>Sales History</a>
-    <a href="/invoices" class="{{ 'active' if active=='invoices' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>Invoices</a>
-    <h3>INVENTORY</h3>
-    <a href="/products" class="{{ 'active' if active=='products' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8.5v7.5a2 2 0 0 1-1 1.7l-7 4a2 2 0 0 1-2 0l-7-4a2 2 0 0 1-1-1.7V8.5a2 2 0 0 1 1-1.7l7-4a2 2 0 0 1 2 0l7 4a2 2 0 0 1 1 1.7Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>Products</a>
-    <a href="/categories" class="{{ 'active' if active=='categories' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>Categories</a>
-    <a href="/notifications" class="{{ 'active' if active=='notifications' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>Stock Alerts</a>
-    <h3>ORDERS</h3>
-    <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>All Orders</a>
-    <a href="/deliveries" class="{{ 'active' if active=='deliveries' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8.5v7.5a2 2 0 0 1-1 1.7l-7 4a2 2 0 0 1-2 0l-7-4a2 2 0 0 1-1-1.7V8.5a2 2 0 0 1 1-1.7l7-4a2 2 0 0 1 2 0l7 4a2 2 0 0 1 1 1.7Z"/><path d="m9 12 2 2 4-4"/></svg>Deliveries</a>
-    <h3>PEOPLE</h3>
-    <a href="/customers" class="{{ 'active' if active=='customers' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M15.5 3.1a4 4 0 0 1 0 7.8"/></svg>Customers</a>
-    <a href="/suppliers" class="{{ 'active' if active=='suppliers' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>Suppliers</a>
-    <a href="/employees" class="{{ 'active' if active=='employees' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M15.5 3.1a4 4 0 0 1 0 7.8"/></svg>Employees</a>
-    <h3>PURCHASES</h3>
-    <a href="/purchase" class="{{ 'active' if active=='purchase' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1.6"/><circle cx="19" cy="21" r="1.6"/><path d="M2.5 3h2l2.6 12.5a2 2 0 0 0 2 1.5h8.8a2 2 0 0 0 2-1.6L21.5 7H6"/></svg>Purchase</a>
-    <a href="/supplier-orders" class="{{ 'active' if active=='supplier_orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>Supplier Orders</a>
-    <h3>INSIGHT</h3>
-    <a href="/reports" class="{{ 'active' if active=='reports' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>Reports &amp; Analytics</a>
-    <a href="/notifications" class="{{ 'active' if active=='notifications' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>Notifications</a>
-    <h3>SETTINGS</h3>
-    <a href="/users" class="{{ 'active' if active=='users' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/></svg>User Management</a>
-    <a href="/profile" class="{{ 'active' if active=='profile' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>Profile</a>
-    <a href="/backup" class="{{ 'active' if active=='backup' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>Database Backup</a>
-    <a href="/search" class="{{ 'active' if active=='search' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Search</a>
+    <a href="/" class="{{ 'active' if active=='dashboard' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>{{ t('dashboard') }}</a>
+    <h3>{{ t('sec_sales') }}</h3>
+    <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>{{ t('new_sale') }}</a>
+    <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>{{ t('sales_history') }}</a>
+    <a href="/invoices" class="{{ 'active' if active=='invoices' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>{{ t('invoices') }}</a>
+    <a href="/returns" class="{{ 'active' if active=='returns' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>{{ t('returns') }}</a>
+    <h3>{{ t('sec_inventory') }}</h3>
+    <a href="/products" class="{{ 'active' if active=='products' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8.5v7.5a2 2 0 0 1-1 1.7l-7 4a2 2 0 0 1-2 0l-7-4a2 2 0 0 1-1-1.7V8.5a2 2 0 0 1 1-1.7l7-4a2 2 0 0 1 2 0l7 4a2 2 0 0 1 1 1.7Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>{{ t('products') }}</a>
+    <a href="/categories" class="{{ 'active' if active=='categories' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>{{ t('categories') }}</a>
+    <a href="/notifications" class="{{ 'active' if active=='notifications' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>{{ t('stock_alerts') }}</a>
+    <a href="/audit" class="{{ 'active' if active=='audit' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>{{ t('stock_audit') }}</a>
+    <h3>{{ t('sec_orders') }}</h3>
+    <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>{{ t('all_orders') }}</a>
+    <a href="/deliveries" class="{{ 'active' if active=='deliveries' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8.5v7.5a2 2 0 0 1-1 1.7l-7 4a2 2 0 0 1-2 0l-7-4a2 2 0 0 1-1-1.7V8.5a2 2 0 0 1 1-1.7l7-4a2 2 0 0 1 2 0l7 4a2 2 0 0 1 1 1.7Z"/><path d="m9 12 2 2 4-4"/></svg>{{ t('deliveries') }}</a>
+    <h3>{{ t('sec_people') }}</h3>
+    <a href="/customers" class="{{ 'active' if active=='customers' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M15.5 3.1a4 4 0 0 1 0 7.8"/></svg>{{ t('customers') }}</a>
+    <a href="/suppliers" class="{{ 'active' if active=='suppliers' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>{{ t('suppliers') }}</a>
+    <a href="/employees" class="{{ 'active' if active=='employees' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M15.5 3.1a4 4 0 0 1 0 7.8"/></svg>{{ t('employees') }}</a>
+    <h3>{{ t('sec_purchases') }}</h3>
+    <a href="/purchase" class="{{ 'active' if active=='purchase' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1.6"/><circle cx="19" cy="21" r="1.6"/><path d="M2.5 3h2l2.6 12.5a2 2 0 0 0 2 1.5h8.8a2 2 0 0 0 2-1.6L21.5 7H6"/></svg>{{ t('purchase') }}</a>
+    <a href="/supplier-orders" class="{{ 'active' if active=='supplier_orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>{{ t('supplier_orders') }}</a>
+    <a href="/expenses" class="{{ 'active' if active=='expenses' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>{{ t('shop_expenses') }}</a>
+    <h3>{{ t('sec_insight') }}</h3>
+    <a href="/reports" class="{{ 'active' if active=='reports' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>{{ t('reports') }}</a>
+    <a href="/notifications" class="{{ 'active' if active=='notifications' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{{ t('notifications') }}</a>
+    <h3>{{ t('sec_settings') }}</h3>
+    <a href="/users" class="{{ 'active' if active=='users' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/></svg>{{ t('user_management') }}</a>
+    <a href="/profile" class="{{ 'active' if active=='profile' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>{{ t('profile') }}</a>
+    <a href="/backup" class="{{ 'active' if active=='backup' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>{{ t('database_backup') }}</a>
+    <a href="/settings" class="{{ 'active' if active=='settings' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>{{ t('settings') }}</a>
+    <a href="/search" class="{{ 'active' if active=='search' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>{{ t('search') }}</a>
     <div class="side-foot">Enterprise Edition &middot; Nov 2026<br>Flask + SQLite &middot; Firebase Auth</div>
   </div>
   {% endif %}
@@ -1060,15 +2021,17 @@ th.sortable:hover { color: var(--ink); }
     {% if user_name %}
     <div class="topbar">
       <div class="crumb">Sales &amp; Inventory <b>/ {{ title }}</b></div>
-      <form class="top-search" method="get" action="/search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input name="q" placeholder="Search products, orders…" aria-label="Search"></form>
+      <form class="top-search" method="get" action="/search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input name="q" placeholder="{{ t('search_ph') }}" aria-label="Search"></form>
       <div class="spacer"></div>
-      <a class="bell" href="/notifications" title="Notifications" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if low_count %}<span class="bell-badge">{{ low_count }}</span>{% endif %}</a>
-      <button type="button" class="theme-toggle" id="theme-toggle" title="Toggle dark mode" aria-label="Toggle dark mode"><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m4.9 19.1 1.4-1.4"/><path d="m17.7 6.3 1.4-1.4"/></svg></button>
+      <a class="bell" href="/notifications" title="{{ t('notifications') }}" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if low_count %}<span class="bell-badge">{{ low_count }}</span>{% endif %}</a>
+      <button type="button" class="theme-toggle" id="theme-toggle" title="{{ t('toggle_theme') }}" aria-label="Toggle dark mode"><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m4.9 19.1 1.4-1.4"/><path d="m17.7 6.3 1.4-1.4"/></svg></button>
+      <a class="lang-toggle" href="/lang/{{ 'en' if lang == 'hi' else 'hi' }}" title="{{ t('lang_toggle') }}">{{ 'English' if lang == 'hi' else '\u0939\u093f\u0928\u094d\u0926\u0940' }}</a>
+      <button type="button" class="lang-toggle" id="install-btn" style="display:none" title="Install app">Install</button>
       <div class="user-chip">
         <div class="user-avatar">{{ user_name[0] | upper }}</div>
         <div class="user">{{ user_name }}<small>{{ user_email }}</small></div>
       </div>
-      <a class="signout" href="/logout">Sign Out</a>
+      <a class="signout" href="/logout">{{ t('sign_out') }}</a>
     </div>
     {% endif %}
     <div class="content">
@@ -1078,7 +2041,7 @@ th.sortable:hover { color: var(--ink); }
         {% endfor %}
       {% endwith %}
       {{ body|safe }}
-      <p class="muted page-foot">Sales and Inventory Management System — Flask + SQLite cross-platform version (original: VB.NET WinForms + SQL Server Express). Login by Firebase Auth.</p>
+      <p class="muted page-foot">{{ t('page_foot') }}</p>
     </div>
   </div>
 </div>
@@ -1239,6 +2202,10 @@ if (__tt) { __tt.addEventListener('click', function () { var el = document.docum
           new QRCode(el, { text: el.getAttribute('data-value'), width: 48, height: 48, correctLevel: QRCode.CorrectLevel.M });
           el.setAttribute('data-done', '1');
         });
+        scope.querySelectorAll('div.qr-lg[data-value]:not([data-done])').forEach(function (el) {
+          new QRCode(el, { text: el.getAttribute('data-value'), width: 150, height: 150, correctLevel: QRCode.CorrectLevel.M });
+          el.setAttribute('data-done', '1');
+        });
       }
     } catch (e) {}
   };
@@ -1255,6 +2222,24 @@ if (__tt) { __tt.addEventListener('click', function () { var el = document.docum
 })();
 </script>
 
+<script>
+// PWA: register the service worker; show the Install button when the
+// browser fires beforeinstallprompt (Chrome/Android).
+if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('/sw.js'); } catch (e) {} }
+var __deferredPrompt = null;
+window.addEventListener('beforeinstallprompt', function (e) {
+  e.preventDefault();
+  __deferredPrompt = e;
+  var b = document.getElementById('install-btn');
+  if (b) b.style.display = '';
+});
+document.addEventListener('click', function (e) {
+  var b = e.target.closest ? e.target.closest('#install-btn') : null;
+  if (!b || !__deferredPrompt) return;
+  __deferredPrompt.prompt();
+  __deferredPrompt.userChoice.then(function () { __deferredPrompt = null; b.style.display = 'none'; });
+});
+</script>
 </body></html>
 """
 
@@ -1270,6 +2255,9 @@ def page(title, body, active=""):
             ).fetchone()[0]
         except Exception:
             low_count = 0
+    if session.get("lang") == "hi":
+        title = _i18n_body(title, _TITLE_HI)
+        body = _i18n_body(body, _BODY_HI)
     return render_template_string(
         LAYOUT,
         title=title,
@@ -1278,6 +2266,8 @@ def page(title, body, active=""):
         user_name=session.get("user_name") if user else None,
         user_email=session.get("user_email") if user else None,
         low_count=low_count,
+        t=t,
+        lang=session.get("lang", "en"),
     )
 
 
@@ -1302,6 +2292,17 @@ def _options(rows, value_col, label_col, selected=None):
 # ---------------------------------------------------------------------------
 # Routes - Dashboard
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Route - Language toggle (Hindi / English interface)
+# ---------------------------------------------------------------------------
+@app.route("/lang/<code>")
+def set_lang(code):
+    """Session language for the interface (en/hi). Redirects back."""
+    if code in ("en", "hi"):
+        session["lang"] = code
+    return redirect(request.referrer or url_for("home"))
+
+
 @app.route("/")
 @login_required
 def home():
@@ -1350,6 +2351,29 @@ def home():
         " JOIN products pr ON pr.p_name = pu.p_name"
     )
     pending = q1("SELECT COUNT(*) FROM customer_orders WHERE status != 'Delivered'")
+    # --- feature 7: next-7-days sales estimate (past sales only) --------
+    d30_ago = (today - timedelta(days=29)).isoformat()
+    rev_30d = q1(
+        "SELECT COALESCE(SUM(price*qty - COALESCE(discount,0)),0) FROM customer_orders"
+        " WHERE status='Delivered' AND order_date >= ?",
+        (d30_ago,),
+    )
+    avg_daily = rev_30d / 30.0
+    est_mid = avg_daily * 7
+    est_lo, est_hi = int(round(est_mid * 0.85)), int(round(est_mid * 1.15))
+    if rev_30d > 0:
+        estimate_html = (
+            '<div class="panel"><h3>Next 7 days estimate</h3>'
+            '<p style="font-size:19px;font-weight:700;margin:2px 0 4px">%s – %s</p>'
+            '<p class="muted">Based on the last 30 days’ average daily revenue of %s.'
+            ' An estimate from past sales — not a guarantee.</p></div>'
+            % (_rs(est_lo), _rs(est_hi), _rs(avg_daily))
+        )
+    else:
+        estimate_html = (
+            '<div class="panel"><h3>Next 7 days estimate</h3>'
+            '<p class="muted">No delivered sales in the last 30 days — nothing to estimate from yet.</p></div>'
+        )
     rev_7d = q1(
         "SELECT COALESCE(SUM(price*qty - COALESCE(discount,0)),0) FROM customer_orders WHERE order_date >= ?",
         (d7_ago,),
@@ -1762,6 +2786,7 @@ def home():
 </div>
 __KPI1__
 __KPI2__
+__ESTIMATE__
 <div class="charts">
   <div class="panel chart-panel"><h3>Order Analysis</h3>
     <div class="toolbar" style="margin-bottom:10px">
@@ -1819,7 +2844,7 @@ __KPI2__
         ("<table><tr><th>Product</th><th>Category</th><th class='num'>Stock</th><th>Supplier</th></tr>" + low_rows + "</table>")
         if low_rows else "<p class='muted'>No low-stock items. All good.</p>",
     )
-    body = body.replace("__KPI1__", kpi1).replace("__KPI2__", kpi2)
+    body = body.replace("__KPI1__", kpi1).replace("__KPI2__", kpi2).replace("__ESTIMATE__", estimate_html)
     body = body.replace("__ANALYSIS_FB__", _esc(analysis_fb)).replace("__INSIGHTS__", insight_html)
     body = body.replace("__REVEXP_FB__", _esc(revexp_fb)).replace("__CAT_FB__", _esc(cat_fb))
     body = body.replace("__TOP_FB__", _esc(top_fb)).replace("__STOCKLEVEL_FB__", _esc(stocklevel_fb))
@@ -1978,6 +3003,181 @@ def delete_category(cat_id):
 
 
 # ---------------------------------------------------------------------------
+# Barcode scanner (camera) -- html5-qrcode (MIT) via CDN, client-side only.
+# No new Python dependency, no API key. The scanner UI is included ONLY in
+# the Products and New Sale page bodies. Manual code entry always stays
+# available (CDN offline, no camera, permission denied). The camera stream
+# is stopped/released whenever the modal closes.
+# Lookup matches the product `code` field (p_id) -- there is no separate
+# barcode column in the schema; the on-screen JsBarcode encodes p_id.
+# ---------------------------------------------------------------------------
+SCAN_SCRIPT = """
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+<script>
+window.__scanSuppliers = __SUPPLIERS_JSON__;
+(function () {
+  var modal = document.getElementById('scanModal');
+  if (!modal) return;
+  var mode = modal.getAttribute('data-scan-mode') || 'products';
+  var statusEl = document.getElementById('scanStatus');
+  var resultEl = document.getElementById('scanResult');
+  var manualInput = document.getElementById('scanManualCode');
+  var scanner = null, scanning = false, handled = false;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+    });
+  }
+  function setStatus(msg, isErr) {
+    if (!statusEl) return;
+    statusEl.textContent = msg;
+    if (isErr) { statusEl.classList.add('scan-error'); } else { statusEl.classList.remove('scan-error'); }
+  }
+  function lookup(code) {
+    code = (code || '').trim();
+    if (!code) { setStatus('Code khaali hai — pehle code type karein ya scan karein.', true); return; }
+    setStatus('Dhoondh rahe hain: ' + code + ' ...');
+    fetch('/api/product/by-code?code=' + encodeURIComponent(code))
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+      .then(function (res) {
+        if (res.status === 200 && res.body.found) { showFound(res.body); }
+        else { showNotFound(code); }
+      })
+      .catch(function () { setStatus('Server se jawab nahi mila — internet/server check karein, ya code manually type karein.', true); });
+  }
+  function showFound(p) {
+    setStatus('Mil gaya: ' + p.name);
+    if (mode === 'orders') {
+      var sel = document.querySelector('select[name="p_id"]');
+      var note = document.getElementById('scanOrderNote');
+      if (sel) { sel.value = p.code; }
+      if (note) {
+        note.innerHTML = '<b>' + esc(p.name) + '</b> select ho gaya — stock ' + esc(p.stock) + ' ' + esc(p.unit || '') + ', price ' + esc(p.price_display) + '. Quantity bhar kar Place Order dabayein.';
+      }
+      closeScanner(true);
+      return;
+    }
+    var sups = window.__scanSuppliers || [];
+    var supOpts = sups.map(function (s) {
+      return '<option value="' + esc(s) + '"' + (s === p.supplier ? ' selected' : '') + '>' + esc(s) + '</option>';
+    }).join('');
+    resultEl.innerHTML =
+      '<div class="scan-found"><b>' + esc(p.name) + '</b> <span class="muted">(' + esc(p.code) + ')</span><br>' +
+      '<span>Price: ' + esc(p.price_display) + ' &nbsp;·&nbsp; Stock: <b>' + esc(p.stock) + '</b> ' + esc(p.unit || '') + '</span><br>' +
+      '<span class="muted">' + esc(p.category || '') + (p.supplier ? ' · ' + esc(p.supplier) : '') + '</span>' +
+      '<form method="post" action="/purchase" class="scan-stock-form">' +
+      '<input type="hidden" name="p_id" value="' + esc(p.code) + '">' +
+      '<div class="field"><label>Supplier</label><select name="s_name">' + supOpts + '</select></div>' +
+      '<div class="field"><label>Quantity</label><input name="qty" type="number" min="1" value="10"></div>' +
+      '<button type="submit">Add Stock</button></form>' +
+      '<p style="margin:10px 0 0"><a class="btn btn-small btn-ghost" href="/products/edit/' + esc(p.code) + '">View / Edit Product</a></p></div>';
+  }
+  function showNotFound(code) {
+    setStatus('Product nahi mila: ' + code, true);
+    var addUrl = '/products?new_code=' + encodeURIComponent(code);
+    resultEl.innerHTML = '<div class="scan-notfound">Code <b>' + esc(code) + '</b> ka koi product nahi mila.<br><br><a class="btn btn-small" href="' + addUrl + '">+ Add Product (code pehle se bhara hoga)</a></div>';
+    if (mode === 'orders') {
+      var note = document.getElementById('scanOrderNote');
+      if (note) { note.innerHTML = 'Product nahi mila: <b>' + esc(code) + '</b> — <a href="' + addUrl + '">Add Product</a> se pehle jodein.'; }
+    }
+  }
+  function stopScanner() {
+    if (scanner && scanning) {
+      scanning = false;
+      try { var pr = scanner.stop(); if (pr && pr.catch) { pr.catch(function () {}); } } catch (e) {}
+      try { scanner.clear(); } catch (e) {}
+    }
+  }
+  function closeScanner(keepResult) {
+    stopScanner();
+    modal.classList.remove('open');
+    if (!keepResult) { resultEl.innerHTML = ''; }
+  }
+  function startScanner() {
+    handled = false;
+    resultEl.innerHTML = '';
+    if (typeof Html5Qrcode === 'undefined') {
+      setStatus('Camera scanner load nahi hua (internet/CDN check karein) — neeche code manually type karke Lookup dabayein.', true);
+      return;
+    }
+    setStatus('Camera khol rahe hain...');
+    try { scanner = new Html5Qrcode('scan-reader'); }
+    catch (e) { setStatus('Scanner start nahi hua — code manually type karein.', true); return; }
+    var formats = [];
+    try {
+      var F = Html5QrcodeSupportedFormats;
+      formats = [F.QR_CODE, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39];
+    } catch (e) { formats = []; }
+    var config = { fps: 10, qrbox: { width: 250, height: 250 } };
+    if (formats.length) { config.formatsToSupport = formats; }
+    scanning = true;
+    scanner.start({ facingMode: 'environment' }, config,
+      function (decodedText) {
+        if (handled) { return; }
+        handled = true;
+        stopScanner();
+        lookup(decodedText);
+      },
+      function () {}
+    ).catch(function (err) {
+      scanning = false;
+      var name = (err && err.name) || '';
+      if (name === 'NotAllowedError') { setStatus('Camera permission nahi mili — browser settings me camera Allow karein, ya code manually type karein.', true); }
+      else if (name === 'NotFoundError' || name === 'OverconstrainedError') { setStatus('Is device par camera nahi mila — code manually type karke Lookup dabayein.', true); }
+      else { setStatus('Camera khol nahi paya — code manually type karein.', true); }
+    });
+  }
+  document.querySelectorAll('[data-scan-open]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      modal.classList.add('open');
+      startScanner();
+    });
+  });
+  document.querySelectorAll('[data-scan-close]').forEach(function (btn) {
+    btn.addEventListener('click', function () { closeScanner(false); });
+  });
+  modal.addEventListener('click', function (e) { if (e.target === modal) { closeScanner(false); } });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && modal.classList.contains('open')) { closeScanner(false); }
+  });
+  var lookupBtn = document.getElementById('scanLookupBtn');
+  if (lookupBtn) { lookupBtn.addEventListener('click', function () { lookup(manualInput.value); }); }
+  if (manualInput) {
+    manualInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); lookup(manualInput.value); }
+    });
+  }
+})();
+</script>
+"""
+
+
+def scan_ui(mode, suppliers_json="[]"):
+    """Scanner modal + scripts for one page (mode 'products' or 'orders').
+
+    Included ONLY in the Products and New Sale page bodies.
+    """
+    return (
+        '<div class="scan-modal" id="scanModal" data-scan-mode="' + mode + '">'
+        '<div class="scan-card">'
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px">'
+        '<h3>Scan Barcode</h3>'
+        '<button type="button" class="btn-small btn-ghost" data-scan-close>Close</button>'
+        '</div>'
+        '<p class="hint">Camera ko barcode / QR par rakhein. Formats: EAN-13, EAN-8, UPC-A, UPC-E, Code 128, Code 39, QR.</p>'
+        '<div id="scan-reader"></div>'
+        '<p id="scanStatus" class="hint" role="status">Scan karne ke liye camera khul raha hai...</p>'
+        '<div class="scan-manual"><label>Ya code manually type karein</label>'
+        '<div style="display:flex;gap:8px"><input id="scanManualCode" placeholder="e.g. P001" autocomplete="off">'
+        '<button type="button" class="btn-small" id="scanLookupBtn">Lookup</button></div></div>'
+        '<div id="scanResult"></div>'
+        '</div></div>'
+        + SCAN_SCRIPT.replace("__SUPPLIERS_JSON__", suppliers_json)
+    )
+
+
+# ---------------------------------------------------------------------------
 # Routes - Products (tbl_product)
 # ---------------------------------------------------------------------------
 @app.route("/products", methods=["GET", "POST"])
@@ -1998,6 +3198,10 @@ def products():
         supplier = request.form.get("supplier", "").strip() or None
         p_desc = request.form.get("p_desc", "").strip() or None
         expiry_date = request.form.get("expiry_date", "").strip() or None
+        custom_code = request.form.get("p_id", "").strip()
+        if custom_code and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9\-]{0,31}", custom_code):
+            flash("Product code may only use letters, digits and dashes (max 32).", "error")
+            return redirect(url_for("products"))
         if not can_see_cost():
             # Staff cannot set a cost price -- cost defaults to the
             # selling price (zero margin) instead of leaking the field.
@@ -2009,7 +3213,15 @@ def products():
         if cat is None:
             flash("Choose a valid category.", "error")
             return redirect(url_for("products"))
-        p_id = _next_id(db, "products", "p_id", "P", 3)
+        if custom_code:
+            # Scanned / typed code (e.g. a real barcode value) -- keep it
+            # as the product code so the scanner finds it later.
+            if db.execute("SELECT 1 FROM products WHERE p_id=?", (custom_code,)).fetchone():
+                flash("Product code %s already exists." % custom_code, "error")
+                return redirect(url_for("products"))
+            p_id = custom_code
+        else:
+            p_id = _next_id(db, "products", "p_id", "P", 3)
         db.execute(
             "INSERT INTO products (p_id, p_name, cat_id, cat_name, qty, mesure, price, sprice, p_desc, supplier, expiry_date)"
             " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -2023,6 +3235,11 @@ def products():
         return redirect(url_for("products"))
     q = request.args.get("q", "").strip()
     cat_filter = request.args.get("cat", "").strip()
+    new_code = request.args.get("new_code", "").strip()
+    new_code_notice = (
+        '<p class="hint">Code <b>%s</b> ka product nahi mila — neeche naya product jodein, code pehle se bhara hai.</p>' % _esc(new_code)
+        if new_code else ""
+    )
     sql = "SELECT * FROM products WHERE 1=1"
     params = []
     if q:
@@ -2108,14 +3325,19 @@ def products():
     <select name="cat"><option value="">All categories</option>%s</select>
     <button type="submit" class="btn-small btn-ghost">Filter</button>
     <a class="btn btn-small btn-ghost" href="/products/import">CSV Import</a>
+    <button type="button" class="btn btn-small" data-scan-open>Scan Barcode</button>
+    <a class="btn btn-small btn-ghost" href="/products/labels?scope=all">Print Labels</a>
+    <a class="btn btn-small btn-ghost" href="/products/labels?scope=low">Low-Stock Labels</a>
+    <a class="btn btn-small btn-ghost" href="/audit">Stock Audit</a>
   </div></form>
   <input class="table-filter" data-table-filter="productsTable" placeholder="Filter this table..." aria-label="Filter products table">
   %s
   <table id="productsTable"><tr><th>Code</th><th>Product</th><th>Category</th><th class='num'>Selling Price</th><th>Stock</th><th>Unit</th>%s<th>Supplier</th><th>Expiry</th><th>Barcode / QR</th><th></th></tr>%s</table>
 </div>
-<div class="panel"><h3>Add Product</h3>
+%s<div class="panel"><h3>Add Product</h3>
   <form method="post" action="/products"><div class="form-grid">
     <div class="field"><label>Product Name</label><input name="p_name" placeholder="e.g. Ceiling Fan" required></div>
+    <div class="field"><label>Product Code (optional)</label><input name="p_id" value="%s" placeholder="Blank = auto code"></div>
     <div class="field"><label>Category</label><select name="cat_id">%s</select></div>
     %s
     <div class="field"><label>Selling Price (&#8377;)</label><input name="sprice" type="number" step="0.01" min="0" placeholder="1499" required></div>
@@ -2126,18 +3348,60 @@ def products():
     <div class="field"><label>Description</label><input name="p_desc" placeholder="Optional"></div>
   </div><button type="submit">Add Product</button></form>
 </div>
+%s
 """ % (
         _esc(q),
         _options(cats, "cat_id", "cat_name", cat_filter or None),
         bar,
         cost_th,
         body_rows if body_rows else "<tr><td colspan='11' class='muted'>No products match.</td></tr>",
+        new_code_notice,
+        _esc(new_code),
         _options(cats, "cat_id", "cat_name"),
         cost_field,
         _options(mesures, "mesure_name", "mesure_name"),
         _options(suppliers, "s_name", "s_name"),
+        scan_ui("products", json.dumps([s["s_name"] for s in suppliers])),
     )
     return page("Products", body, active="products")
+
+
+@app.route("/products/labels")
+@login_required
+def product_labels():
+    """Printable shelf labels -- name + price + barcode (JsBarcode).
+    scope=all (every product) or scope=low (stock < 10). Barcodes are
+    drawn by JsBarcode in the browser; a print/PDF render without JS
+    shows the names and prices with empty barcode areas."""
+    db = get_db()
+    scope = request.args.get("scope", "all").strip()
+    if scope == "low":
+        rows = db.execute("SELECT * FROM products WHERE qty < 10 ORDER BY p_name").fetchall()
+        title = "Low-Stock Labels"
+    else:
+        rows = db.execute("SELECT * FROM products ORDER BY p_name").fetchall()
+        title = "Product Labels"
+    cards = "".join(
+        '<div class="label-card"><div class="label-name">%s</div>'
+        '<div class="label-price">%s</div>'
+        '<svg class="jsbarcode" data-value="%s"></svg>'
+        '<div class="label-code">%s &middot; %s</div></div>'
+        % (_esc(r["p_name"]), _rs(r["sprice"]), _esc(r["p_id"]),
+           _esc(r["p_id"]), _esc(r["cat_name"] or "-"))
+        for r in rows
+    )
+    body = """
+<h2>__TITLE__</h2>
+<p class="hint">Cut-out shelf labels with barcode. Use the browser Print button — sidebar and buttons are hidden on paper.</p>
+<div class="toolbar no-print">
+  <button type="button" onclick="window.print()">Print Labels</button>
+  <a class="btn btn-ghost" href="/products/labels?scope=all">All Products</a>
+  <a class="btn btn-ghost" href="/products/labels?scope=low">Low Stock Only</a>
+  <a class="btn btn-ghost" href="/products">Back to Products</a>
+</div>
+<div class="labels">__CARDS__</div>
+""" .replace("__TITLE__", title).replace("__CARDS__", cards or "<p class='muted'>No products to label.</p>")
+    return page(title, body, active="products")
 
 
 @app.route("/products/edit/<p_id>", methods=["GET", "POST"])
@@ -2524,6 +3788,7 @@ def orders():
     <div class="field"><label>Address</label><input name="address" placeholder="e.g. Aliganj, Lucknow"></div>
     <div class="field"><label>Phone</label><input name="phone_no" placeholder="98765 43210"></div>
     <div class="field"><label>Product</label><select name="p_id">%s</select></div>
+    <div class="field"><label>Scan Barcode</label><div><button type="button" class="btn btn-small" data-scan-open>Scan Barcode</button></div><div id="scanOrderNote" class="hint"></div></div>
     <div class="field"><label>Quantity</label><input name="qty" type="number" min="1" value="1"></div>
     <div class="field"><label>Discount (&#8377;)</label><input name="discount" type="number" step="0.01" min="0" value="0"></div>
   </div><button type="submit">Place Order</button></form>
@@ -2533,7 +3798,8 @@ def orders():
   <span><a class="btn btn-small btn-ghost" href="/orders/export.csv">Export as CSV</a>
   <a class="btn btn-small" href="/products">+ New Product</a></span>
 </div><table><tr><th>Order</th><th>Customer</th><th>Product</th><th>Price</th><th class='num'>Qty</th><th class='num'>Discount</th><th class='num'>Total</th><th>Ordered</th><th>Delivery</th><th>Status</th><th></th></tr>%s</table></div>
-""" % (prod_opts, body_rows if body_rows else "<tr><td colspan='11' class='muted'>No orders yet.</td></tr>")
+%s
+""" % (prod_opts, body_rows if body_rows else "<tr><td colspan='11' class='muted'>No orders yet.</td></tr>", scan_ui("orders"))
     return page("Customer Orders", body, active="orders")
 
 
@@ -2820,9 +4086,25 @@ def _invoice_data(db, orderno):
     return {"order": order, "math": math, "inv_no": _invoice_no(orderno, order["order_date"])}
 
 
-def _invoice_html(data):
+def _invoice_html(data, upi_id="", shop_name=""):
     o = data["order"]
     m = data["math"]
+    if upi_id:
+        upi_link = "upi://pay?pa=%s&pn=%s&am=%.2f&cu=INR" % (
+            urllib.parse.quote(upi_id, safe=""),
+            urllib.parse.quote(shop_name or "Sales & Inventory", safe=""),
+            m["total"],
+        )
+        qr_block = """
+  <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:18px;padding:14px;border:1px dashed var(--line);border-radius:12px">
+    <div class="qr-lg" data-value="__UPI_LINK__"></div>
+    <div><b>Pay via UPI</b><br><span class="muted">Scan the QR with any UPI app, or pay to</span><br><b>__UPI_ID__</b><br><span class="muted">Amount: __TOTAL__ &middot; __SHOP__</span><br><span class="muted">UPI link: __UPI_LINK_TXT__</span></div>
+  </div>
+""".replace("__UPI_LINK__", _esc(upi_link)).replace("__UPI_ID__", _esc(upi_id)).replace(
+            "__TOTAL__", _rs(m["total"])).replace("__SHOP__", _esc(shop_name or "Sales & Inventory")).replace(
+            "__UPI_LINK_TXT__", _esc(upi_link))
+    else:
+        qr_block = '<p class="muted">Pay via UPI — <a href="/settings">add your UPI ID in Settings</a> to show a payment QR code on invoices.</p>'
     wa_text = urllib.parse.quote(
         "Invoice %s | %s | %s x %d = %s (incl. GST). Thank you for shopping with us!"
         % (data["inv_no"], o["c_name"], o["p_name"], o["qty"], _rs(m["total"]))
@@ -2849,10 +4131,12 @@ def _invoice_html(data):
     <dt><b>Total (incl. GST)</b></dt><dd><b>__TOTAL__</b></dd>
   </dl>
   <p class="muted">GST 18% (CGST 9% + SGST 9%, intra-state). Prices are exclusive of GST. This is a demo invoice generated from the shop's own order data.</p>
+  __QR__
   <div class="toolbar no-print">
     <button type="button" onclick="window.print()">Print Invoice</button>
     <a class="btn" href="/invoice/__ORDERNO__/pdf">Download PDF</a>
     <a class="btn btn-ghost" href="https://wa.me/?text=__WA__" target="_blank" rel="noopener">Share on WhatsApp</a>
+    <a class="btn btn-ghost" href="/returns?order=__ORDERNO__">Return Items</a>
     <a class="btn btn-ghost" href="/invoices">All Invoices</a>
   </div>
 </div>
@@ -2875,6 +4159,7 @@ def _invoice_html(data):
             .replace("__CGST__", _rs(m["cgst"]))
             .replace("__SGST__", _rs(m["sgst"]))
             .replace("__TOTAL__", _rs(m["total"]))
+            .replace("__QR__", qr_block)
             .replace("__WA__", wa_text))
 
 
@@ -2907,17 +4192,21 @@ def invoices():
 @app.route("/invoice/<orderno>")
 @login_required
 def invoice_view(orderno):
-    data = _invoice_data(get_db(), orderno)
+    db = get_db()
+    data = _invoice_data(db, orderno)
     if data is None:
         flash("Order not found.", "error")
         return redirect(url_for("invoices"))
-    return page("Invoice " + data["inv_no"], _invoice_html(data), active="invoices")
+    return page("Invoice " + data["inv_no"],
+                _invoice_html(data, get_setting(db, "upi_id"), get_setting(db, "shop_name", "Sales & Inventory")),
+                active="invoices")
 
 
 @app.route("/invoice/<orderno>/pdf")
 @login_required
 def invoice_pdf(orderno):
-    data = _invoice_data(get_db(), orderno)
+    db = get_db()
+    data = _invoice_data(db, orderno)
     if data is None:
         flash("Order not found.", "error")
         return redirect(url_for("invoices"))
@@ -2926,12 +4215,127 @@ def invoice_pdf(orderno):
     except Exception:
         flash("PDF engine (WeasyPrint) is not installed on this server — use Print, then Save as PDF.", "error")
         return redirect(url_for("invoice_view", orderno=orderno))
-    pdf = HTML(string=_invoice_html(data)).write_pdf()
+    # Note: WeasyPrint runs no JavaScript, so the UPI QR image itself does
+    # not render in the PDF -- the PDF carries the UPI ID, amount and the
+    # full upi:// link as text instead. The scannable QR is on the web invoice.
+    pdf = HTML(string=_invoice_html(data, get_setting(db, "upi_id"), get_setting(db, "shop_name", "Sales & Inventory"))).write_pdf()
     return app.response_class(
         pdf,
         mimetype="application/pdf",
         headers={"Content-Disposition": 'attachment; filename="%s.pdf"' % data["inv_no"]},
     )
+
+
+# ---------------------------------------------------------------------------
+# Enterprise routes - Returns & Refunds
+# ---------------------------------------------------------------------------
+@app.route("/returns", methods=["GET", "POST"])
+@login_required
+def returns():
+    db = get_db()
+    if request.method == "POST":
+        orderno = request.form.get("orderno", "").strip()
+        reason = request.form.get("reason", "").strip() or "Customer return"
+        try:
+            qty = int(request.form.get("qty", "0"))
+        except ValueError:
+            flash("Quantity must be a whole number.", "error")
+            return redirect(url_for("returns", order=orderno))
+        order = db.execute("SELECT * FROM customer_orders WHERE orderno=?", (orderno,)).fetchone()
+        if order is None:
+            flash("Choose a valid order.", "error")
+            return redirect(url_for("returns"))
+        already = db.execute(
+            "SELECT COALESCE(SUM(qty),0) FROM returns WHERE orderno=?", (orderno,)
+        ).fetchone()[0]
+        if qty <= 0 or qty > order["qty"] - already:
+            flash("Quantity must be between 1 and %d (ordered %d, already returned %d)."
+                  % (order["qty"] - already, order["qty"], already), "error")
+            return redirect(url_for("returns", order=orderno))
+        product = db.execute("SELECT * FROM products WHERE p_name=?", (order["p_name"],)).fetchone()
+        # Refund = unit price x qty less the proportional share of the
+        # order discount, so the refund matches what the customer paid.
+        refund = round(order["price"] * qty - (order["discount"] or 0) * qty / order["qty"], 2)
+        db.execute(
+            "INSERT INTO returns (orderno, p_name, qty, reason, refund, return_date, by_name)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (orderno, order["p_name"], qty, reason, refund, _today(),
+             current_user()["name"] if current_user() else "system"),
+        )
+        if product is not None:
+            db.execute("UPDATE products SET qty = qty + ? WHERE p_id=?", (qty, product["p_id"]))
+            log_stock(db, product["p_id"], product["p_name"], qty, "Return %s" % orderno)
+        db.commit()
+        log_activity(db, "return", "Return %s: %d x %s, refund %s (%s)" % (orderno, qty, order["p_name"], _rs(refund), reason))
+        db.commit()
+        flash("Return recorded. Refund %s. Stock +%d." % (_rs(refund), qty))
+        return redirect(url_for("returns"))
+    sel_order = request.args.get("order", "").strip()
+    orders = db.execute("SELECT * FROM customer_orders ORDER BY order_date DESC, orderno DESC").fetchall()
+    rows = db.execute(
+        "SELECT r.*, c.c_name FROM returns r LEFT JOIN customer_orders c ON c.orderno = r.orderno"
+        " ORDER BY r.id DESC"
+    ).fetchall()
+    can_del = can_delete()
+    body_rows = ""
+    for r in rows:
+        del_btn = (
+            "<form method='post' action='/returns/delete/%d' style='display:inline'>"
+            "<button type='submit' class='btn-small btn-danger' onclick=\"return confirm('Delete this return? Stock will be reduced back.')\">Delete</button>"
+            "</form>" % r["id"]
+        ) if can_del else ""
+        body_rows += (
+            "<tr><td>%s</td><td>%s</td><td>%s</td><td class='num'>%d</td><td>%s</td>"
+            "<td class='num'>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+            % (_esc(r["orderno"]), _esc(r["c_name"] or "-"), _esc(r["p_name"]), r["qty"],
+               _esc(r["reason"] or "-"), _rs(r["refund"]), _fmt_date(r["return_date"]),
+               _esc(r["by_name"] or "-"), del_btn)
+        )
+    order_opts = "".join(
+        '<option value="%s"%s>%s — %s (%s x %d)</option>'
+        % (_esc(o["orderno"]), " selected" if o["orderno"] == sel_order else "",
+           _esc(o["orderno"]), _esc(o["c_name"]), _esc(o["p_name"]), o["qty"])
+        for o in orders
+    )
+    body = """
+<h2>Returns &amp; Refunds</h2>
+<p class="hint">Returned items go back into stock and the refund is recorded. Staff can record returns; only an admin can delete a return record.</p>
+<div class="panel"><h3>Record a Return</h3>
+  <form method="post" action="/returns"><div class="form-grid">
+    <div class="field"><label>Order</label><select name="orderno">%s</select></div>
+    <div class="field"><label>Quantity to Return</label><input name="qty" type="number" min="1" value="1"></div>
+    <div class="field"><label>Reason</label><input name="reason" placeholder="e.g. Damaged, wrong item, changed mind"></div>
+  </div><p class="hint">Refund is calculated automatically: unit price x qty, less the proportional share of the order discount.</p>
+  <button type="submit">Record Return</button></form>
+</div>
+<div class="panel"><table><tr><th>Order</th><th>Customer</th><th>Product</th><th class='num'>Qty</th><th>Reason</th><th class='num'>Refund</th><th>Date</th><th>By</th><th></th></tr>%s</table></div>
+""" % (order_opts, body_rows if body_rows else "<tr><td colspan='9' class='muted'>No returns recorded yet.</td></tr>")
+    return page("Returns & Refunds", body, active="returns")
+
+
+@app.route("/returns/delete/<int:rid>", methods=["POST"])
+@login_required
+@admin_required
+def delete_return(rid):
+    db = get_db()
+    r = db.execute("SELECT * FROM returns WHERE id=?", (rid,)).fetchone()
+    if r is None:
+        flash("Return not found.", "error")
+        return redirect(url_for("returns"))
+    product = db.execute("SELECT * FROM products WHERE p_name=?", (r["p_name"],)).fetchone()
+    if product is not None and product["qty"] < r["qty"]:
+        flash("Cannot delete this return — only %d in stock, need %d to reverse it."
+              % (product["qty"], r["qty"]), "error")
+        return redirect(url_for("returns"))
+    if product is not None:
+        db.execute("UPDATE products SET qty = qty - ? WHERE p_id=?", (r["qty"], product["p_id"]))
+        log_stock(db, product["p_id"], product["p_name"], -r["qty"], "Return %d deleted" % rid)
+    db.execute("DELETE FROM returns WHERE id=?", (rid,))
+    db.commit()
+    log_activity(db, "return-delete", "Deleted return %d (%s, %d x %s)" % (rid, r["orderno"], r["qty"], r["p_name"]))
+    db.commit()
+    flash("Return record deleted; stock reduced back.")
+    return redirect(url_for("returns"))
 
 
 # ---------------------------------------------------------------------------
@@ -2965,12 +4369,18 @@ def _monthly_pnl(db):
             " WHERE pu.purchase_date >= ? AND pu.purchase_date < ?",
             (lo.isoformat(), hi.isoformat()),
         ).fetchone()[0]
+        shop_exp = db.execute(
+            "SELECT COALESCE(SUM(amount),0) FROM expenses"
+            " WHERE exp_date >= ? AND exp_date < ?",
+            (lo.isoformat(), hi.isoformat()),
+        ).fetchone()[0]
         n = db.execute(
             "SELECT COUNT(*) FROM customer_orders WHERE order_date >= ? AND order_date < ?",
             (lo.isoformat(), hi.isoformat()),
         ).fetchone()[0]
         months.append({"label": lo.strftime("%b %Y"), "revenue": rev, "cost": cost,
-                       "profit": rev - cost, "expenses": exp, "orders": n})
+                       "profit": rev - cost, "expenses": exp, "orders": n,
+                       "shop_exp": shop_exp, "net_profit": rev - cost - shop_exp})
     return months
 
 
@@ -2983,13 +4393,16 @@ def reports():
     cost = sum(m["cost"] for m in months)
     profit = revenue - cost
     expenses = sum(m["expenses"] for m in months)
+    shop_exp = sum(m["shop_exp"] for m in months)
+    net_profit = revenue - cost - shop_exp
     best = db.execute(
         "SELECT p_name, SUM(qty) AS units, SUM(price*qty - COALESCE(discount,0)) AS rev"
         " FROM customer_orders GROUP BY p_name ORDER BY units DESC, rev DESC LIMIT 5"
     ).fetchall()
     pnl_rows = "".join(
-        "<tr><td>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%d</td></tr>"
-        % (m["label"], _rs(m["revenue"]), _rs(m["cost"]), _rs(m["profit"]), _rs(m["expenses"]), m["orders"])
+        "<tr><td>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%d</td></tr>"
+        % (m["label"], _rs(m["revenue"]), _rs(m["cost"]), _rs(m["profit"]), _rs(m["expenses"]),
+           _rs(m["shop_exp"]), _rs(m["net_profit"]), m["orders"])
         for m in months
     )
     best_rows = "".join(
@@ -3003,20 +4416,22 @@ def reports():
 <div class="cards">
   <div class="card c1"><div class="num">__REVENUE__</div><div class="lbl">Revenue (Delivered)</div><div class="cap">Last 6 months</div></div>
   <div class="card c2"><div class="num">__PROFIT__</div><div class="lbl">Gross Profit</div><div class="cap">Revenue minus cost price</div></div>
-  <div class="card c3"><div class="num">__EXPENSES__</div><div class="lbl">Purchase Expenses</div><div class="cap">Stock bought, last 6 months</div></div>
-  <div class="card c4"><div class="num">__CASH__</div><div class="lbl">Cash Position</div><div class="cap">Revenue minus purchases</div></div>
+  <div class="card c3"><div class="num">__SHOPEXP__</div><div class="lbl">Shop Expenses</div><div class="cap">Rent, bills, salary — recorded, last 6 months</div></div>
+  <div class="card c4"><div class="num">__NETPROFIT__</div><div class="lbl">Net Profit</div><div class="cap">Revenue minus cost and shop expenses</div></div>
 </div>
 <div class="panel"><h3>Profit &amp; Loss — Monthly</h3>
-<table><tr><th>Month</th><th class='num'>Revenue</th><th class='num'>Cost</th><th class='num'>Profit</th><th class='num'>Purchases</th><th class='num'>Orders</th></tr>__PNL__</table></div>
+<p class="hint">Gross profit is revenue minus cost price. Net profit also subtracts recorded shop expenses. Purchases (stock bought) are shown separately.</p>
+<table><tr><th>Month</th><th class='num'>Revenue</th><th class='num'>Cost</th><th class='num'>Gross Profit</th><th class='num'>Purchases</th><th class='num'>Shop Exp.</th><th class='num'>Net Profit</th><th class='num'>Orders</th></tr>__PNL__</table></div>
 <div class="charts">
   <div class="panel chart-panel"><h3>Monthly Sales Comparison</h3><div class="chart-wrap"><canvas id="chartMonthly" width="520" height="250">__MONTHLY_FB__</canvas></div></div>
   <div class="panel chart-panel"><h3>Purchase vs Sales</h3><div class="chart-wrap"><canvas id="chartPvS" width="520" height="250">__PVS_FB__</canvas></div></div>
 </div>
 <div class="panel"><h3>Best-Selling Products</h3><table><tr><th>Product</th><th class='num'>Units Sold</th><th class='num'>Revenue</th></tr>__BEST__</table></div>
-<div class="panel"><h3>Cash Book</h3><p class="hint">Cash in from delivered orders and recorded payments; cash out from purchases. Net is revenue minus purchases for the period.</p>
-<table><tr><th>Month</th><th class='num'>Cash In (Revenue)</th><th class='num'>Cash Out (Purchases)</th><th class='num'>Net</th></tr>__CASHROWS__</table></div>
+<div class="panel"><h3>Cash Book</h3><p class="hint">Cash in from delivered orders and recorded payments; cash out from purchases and recorded shop expenses. Net is revenue minus purchases and shop expenses for the period.</p>
+<table><tr><th>Month</th><th class='num'>Cash In (Revenue)</th><th class='num'>Cash Out (Purchases)</th><th class='num'>Shop Expenses</th><th class='num'>Net</th></tr>__CASHROWS__</table></div>
 <div class="toolbar no-print">
   <a class="btn" href="/reports/export/csv">Export P&amp;L as CSV (Excel)</a>
+  <a class="btn btn-ghost" href="/reports/gst">GST Summary</a>
   <a class="btn btn-ghost" href="/reports/export/pdf">Export Report as PDF</a>
   <button type="button" class="btn btn-ghost" onclick="window.print()">Print</button>
 </div>
@@ -3046,16 +4461,97 @@ document.addEventListener('DOMContentLoaded', function () {
     monthly_fb = " · ".join("%s: %s" % (m["label"], _rs(m["revenue"])) for m in months)
     pvs_fb = " · ".join("%s: sales %s, purchases %s" % (m["label"], _rs(m["revenue"]), _rs(m["expenses"])) for m in months)
     cash_rows = "".join(
-        "<tr><td>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td></tr>"
-        % (m["label"], _rs(m["revenue"]), _rs(m["expenses"]), _rs(m["revenue"] - m["expenses"]))
+        "<tr><td>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td></tr>"
+        % (m["label"], _rs(m["revenue"]), _rs(m["expenses"]), _rs(m["shop_exp"]),
+           _rs(m["revenue"] - m["expenses"] - m["shop_exp"]))
         for m in months
     )
     body = (body.replace("__REVENUE__", _rs(revenue)).replace("__PROFIT__", _rs(profit))
-            .replace("__EXPENSES__", _rs(expenses)).replace("__CASH__", _rs(revenue - expenses))
+            .replace("__SHOPEXP__", _rs(shop_exp)).replace("__NETPROFIT__", _rs(net_profit))
             .replace("__PNL__", pnl_rows).replace("__BEST__", best_rows)
             .replace("__MONTHLY_FB__", _esc(monthly_fb)).replace("__PVS_FB__", _esc(pvs_fb))
             .replace("__CASHROWS__", cash_rows).replace("__MONTHS_JSON__", months_json))
     return page("Reports & Analytics", body, active="reports")
+
+
+def _gst_months(db):
+    """Month-wise GST from DELIVERED orders (completed sales), using the
+    exact per-order invoice math so the report matches the invoices."""
+    orders = db.execute(
+        "SELECT * FROM customer_orders WHERE status='Delivered' ORDER BY order_date"
+    ).fetchall()
+    months = {}
+    for o in orders:
+        math = _invoice_math(o["price"], o["qty"], o["discount"] or 0)
+        key = (o["order_date"] or "")[:7]
+        m = months.setdefault(key, {"label": key, "taxable": 0.0, "cgst": 0.0, "sgst": 0.0, "orders": 0})
+        m["taxable"] += math["taxable"]
+        m["cgst"] += math["cgst"]
+        m["sgst"] += math["sgst"]
+        m["orders"] += 1
+    out = []
+    for key in sorted(months, reverse=True):
+        m = months[key]
+        y, mo = key.split("-") if "-" in key else ("", "")
+        try:
+            label = date(int(y), int(mo), 1).strftime("%b %Y")
+        except Exception:
+            label = key
+        m["label"] = label
+        m["gst"] = round(m["cgst"] + m["sgst"], 2)
+        out.append(m)
+    return out
+
+
+@app.route("/reports/gst")
+@login_required
+def gst_report():
+    db = get_db()
+    months = _gst_months(db)
+    rows = "".join(
+        "<tr><td>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td><td class='num'>%d</td></tr>"
+        % (m["label"], _rs(m["taxable"]), _rs(m["cgst"]), _rs(m["sgst"]), _rs(m["gst"]), m["orders"])
+        for m in months
+    )
+    tot_tax = sum(m["taxable"] for m in months)
+    tot_cgst = sum(m["cgst"] for m in months)
+    tot_sgst = sum(m["sgst"] for m in months)
+    body = """
+<h2>GST Summary</h2>
+<p class="hint">CGST 9%% + SGST 9%% collected on delivered orders, month by month. Matches the per-invoice GST math exactly.</p>
+<div class="cards">
+  <div class="card c1"><div class="num">__TAX__</div><div class="lbl">Taxable Value</div><div class="cap">Delivered sales</div></div>
+  <div class="card c2"><div class="num">__CGST__</div><div class="lbl">CGST Collected (9%%)</div><div class="cap">All months</div></div>
+  <div class="card c3"><div class="num">__SGST__</div><div class="lbl">SGST Collected (9%%)</div><div class="cap">All months</div></div>
+  <div class="card c4"><div class="num">__GST__</div><div class="lbl">Total GST (18%%)</div><div class="cap">CGST + SGST</div></div>
+</div>
+<div class="panel"><table><tr><th>Month</th><th class='num'>Taxable Value</th><th class='num'>CGST @ 9%%</th><th class='num'>SGST @ 9%%</th><th class='num'>Total GST</th><th class='num'>Orders</th></tr>__ROWS__
+<tr><td><b>Total</b></td><td class='num'><b>__TAX__</b></td><td class='num'><b>__CGST__</b></td><td class='num'><b>__SGST__</b></td><td class='num'><b>__GST__</b></td><td class='num'><b>__N__</b></td></tr></table></div>
+<div class="toolbar no-print">
+  <a class="btn" href="/reports/gst/export.csv">Export GST as CSV (Excel)</a>
+  <a class="btn btn-ghost" href="/reports">Back to Reports</a>
+  <button type="button" class="btn btn-ghost" onclick="window.print()">Print</button>
+</div>
+""" .replace("__ROWS__", rows if rows else "<tr><td colspan='6' class='muted'>No delivered orders yet — no GST collected.</td></tr>") \
+        .replace("__TAX__", _rs(tot_tax)).replace("__CGST__", _rs(tot_cgst)).replace("__SGST__", _rs(tot_sgst)) \
+        .replace("__GST__", _rs(tot_cgst + tot_sgst)).replace("__N__", str(sum(m["orders"] for m in months)))
+    return page("GST Summary", body, active="reports")
+
+
+@app.route("/reports/gst/export.csv")
+@login_required
+def gst_csv():
+    db = get_db()
+    months = _gst_months(db)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Month", "Taxable Value", "CGST (9%)", "SGST (9%)", "Total GST", "Orders"])
+    for m in months:
+        w.writerow([m["label"], round(m["taxable"], 2), round(m["cgst"], 2), round(m["sgst"], 2), m["gst"], m["orders"]])
+    return app.response_class(
+        buf.getvalue(), mimetype="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="gst-summary.csv"'},
+    )
 
 
 @app.route("/reports/export/csv")
@@ -3064,9 +4560,9 @@ def reports_csv():
     months = _monthly_pnl(get_db())
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Month", "Revenue", "Cost", "Profit", "Purchase Expenses", "Orders"])
+    w.writerow(["Month", "Revenue", "Cost", "Gross Profit", "Purchase Expenses", "Shop Expenses", "Net Profit", "Orders"])
     for m in months:
-        w.writerow([m["label"], m["revenue"], m["cost"], m["profit"], m["expenses"], m["orders"]])
+        w.writerow([m["label"], m["revenue"], m["cost"], m["profit"], m["expenses"], m["shop_exp"], m["net_profit"], m["orders"]])
     return app.response_class(
         buf.getvalue(), mimetype="text/csv",
         headers={"Content-Disposition": 'attachment; filename="profit-loss-report.csv"'},
@@ -3083,8 +4579,9 @@ def reports_pdf():
         return redirect(url_for("reports"))
     months = _monthly_pnl(get_db())
     rows = "".join(
-        "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td></tr>"
-        % (m["label"], _rs(m["revenue"]), _rs(m["cost"]), _rs(m["profit"]), _rs(m["expenses"]), m["orders"])
+        "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td></tr>"
+        % (m["label"], _rs(m["revenue"]), _rs(m["cost"]), _rs(m["profit"]), _rs(m["expenses"]),
+           _rs(m["shop_exp"]), _rs(m["net_profit"]), m["orders"])
         for m in months
     )
     html_doc = (
@@ -3096,7 +4593,8 @@ def reports_pdf():
         "td.num,th.num{text-align:right}</style></head><body>"
         "<h1>Profit &amp; Loss Report</h1><p>Sales &amp; Inventory — generated %s</p>"
         "<table><tr><th>Month</th><th class='num'>Revenue</th><th class='num'>Cost</th>"
-        "<th class='num'>Profit</th><th class='num'>Purchases</th><th class='num'>Orders</th></tr>%s</table>"
+        "<th class='num'>Gross Profit</th><th class='num'>Purchases</th><th class='num'>Shop Exp.</th>"
+        "<th class='num'>Net Profit</th><th class='num'>Orders</th></tr>%s</table>"
         "</body></html>"
         % (_fmt_date(_today()), rows)
     )
@@ -3105,6 +4603,362 @@ def reports_pdf():
         pdf, mimetype="application/pdf",
         headers={"Content-Disposition": 'attachment; filename="profit-loss-report.pdf"'},
     )
+
+
+# ---------------------------------------------------------------------------
+# Enterprise routes - Shop Expenses (rent, bills, salary, other)
+# ---------------------------------------------------------------------------
+EXPENSE_CATEGORIES = ("Rent", "Electricity", "Salary", "Transport", "Other")
+
+
+@app.route("/expenses", methods=["GET", "POST"])
+@login_required
+def expenses():
+    db = get_db()
+    if request.method == "POST":
+        category = request.form.get("category", "").strip()
+        note = request.form.get("note", "").strip() or None
+        exp_date = request.form.get("exp_date", "").strip() or _today()
+        try:
+            amount = float(request.form.get("amount", "0"))
+        except ValueError:
+            flash("Amount must be a number.", "error")
+            return redirect(url_for("expenses"))
+        if category not in EXPENSE_CATEGORIES or amount <= 0:
+            flash("Choose a category and an amount above zero.", "error")
+            return redirect(url_for("expenses"))
+        db.execute(
+            "INSERT INTO expenses (exp_date, category, amount, note, by_name) VALUES (?,?,?,?,?)",
+            (exp_date, category, amount, note, current_user()["name"] if current_user() else "system"),
+        )
+        db.commit()
+        log_activity(db, "expense", "Recorded expense %s %s (%s)" % (_rs(amount), category, note or "-"))
+        db.commit()
+        flash("Expense recorded: %s (%s)." % (_rs(amount), category))
+        return redirect(url_for("expenses"))
+    rows = db.execute("SELECT * FROM expenses ORDER BY exp_date DESC, id DESC").fetchall()
+    total = db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses").fetchone()[0]
+    this_month = db.execute(
+        "SELECT COALESCE(SUM(amount),0) FROM expenses WHERE substr(exp_date,1,7) = substr(?,1,7)",
+        (_today(),),
+    ).fetchone()[0]
+    can_del = can_delete()
+    body_rows = ""
+    for r in rows:
+        del_btn = (
+            "<form method='post' action='/expenses/delete/%d' style='display:inline'>"
+            "<button type='submit' class='btn-small btn-danger' onclick=\"return confirm('Delete this expense?')\">Delete</button>"
+            "</form>" % r["id"]
+        ) if can_del else ""
+        body_rows += (
+            "<tr><td>%s</td><td>%s</td><td class='num'>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+            % (_fmt_date(r["exp_date"]), _esc(r["category"]), _rs(r["amount"]),
+               _esc(r["note"] or "-"), _esc(r["by_name"] or "-"), del_btn)
+        )
+    cat_opts = "".join('<option value="%s">%s</option>' % (c, c) for c in EXPENSE_CATEGORIES)
+    body = """
+<h2>Shop Expenses</h2>
+<p class="hint">Rent, electricity, salary and other running costs. Recorded expenses flow into the P&amp;L report — net profit is revenue minus cost price and these expenses. Only an admin can delete an expense.</p>
+<div class="cards">
+  <div class="card c1"><div class="num">__TOTAL__</div><div class="lbl">All Recorded Expenses</div><div class="cap">All time</div></div>
+  <div class="card c2"><div class="num">__MONTH__</div><div class="lbl">This Month</div><div class="cap">Recorded expenses</div></div>
+</div>
+<div class="panel"><h3>Record an Expense</h3>
+  <form method="post" action="/expenses"><div class="form-grid">
+    <div class="field"><label>Date</label><input name="exp_date" type="date" value="__TODAY__"></div>
+    <div class="field"><label>Category</label><select name="category">__CATS__</select></div>
+    <div class="field"><label>Amount (&#8377;)</label><input name="amount" type="number" step="0.01" min="0" placeholder="5000" required></div>
+    <div class="field"><label>Note</label><input name="note" placeholder="e.g. June shop rent"></div>
+  </div><button type="submit">Record Expense</button></form>
+</div>
+<div class="panel"><table><tr><th>Date</th><th>Category</th><th class='num'>Amount</th><th>Note</th><th>By</th><th></th></tr>%s</table></div>
+""" % (body_rows if body_rows else "<tr><td colspan='6' class='muted'>No expenses recorded yet.</td></tr>")
+    body = body.replace("__TOTAL__", _rs(total)).replace("__MONTH__", _rs(this_month)) \
+        .replace("__TODAY__", _today()).replace("__CATS__", cat_opts)
+    return page("Shop Expenses", body, active="expenses")
+
+
+@app.route("/expenses/delete/<int:eid>", methods=["POST"])
+@login_required
+@admin_required
+def delete_expense(eid):
+    db = get_db()
+    r = db.execute("SELECT * FROM expenses WHERE id=?", (eid,)).fetchone()
+    if r is None:
+        flash("Expense not found.", "error")
+        return redirect(url_for("expenses"))
+    db.execute("DELETE FROM expenses WHERE id=?", (eid,))
+    db.commit()
+    log_activity(db, "expense-delete", "Deleted expense %s %s (%s)" % (_rs(r["amount"]), r["category"], r["note"] or "-"))
+    db.commit()
+    flash("Expense deleted.")
+    return redirect(url_for("expenses"))
+
+
+# ---------------------------------------------------------------------------
+# Enterprise routes - Stock Audit (feature 8)
+# ---------------------------------------------------------------------------
+@app.route("/api/product/by-code")
+@login_required
+def product_by_code():
+    """Product lookup by code (p_id, case-insensitive) with a p_name
+    fallback. Serves both the camera scanner (flat fields) and the stock
+    audit (nested "product"). Cost price is admin-only, like everywhere
+    else -- staff never see it."""
+    code = request.args.get("code", "").strip()
+    if not code:
+        return jsonify({"found": False, "error": "code missing"}), 400
+    db = get_db()
+    row = db.execute("SELECT * FROM products WHERE UPPER(p_id)=UPPER(?)", (code,)).fetchone()
+    if row is None:
+        row = db.execute("SELECT * FROM products WHERE p_name=?", (code,)).fetchone()
+    if row is None:
+        return jsonify({"found": False, "code": code}), 404
+    product = {"name": row["p_name"], "code": row["p_id"], "price": row["sprice"], "stock": row["qty"]}
+    if can_see_cost():
+        product["cost"] = row["price"]
+    return jsonify({
+        "found": True,
+        "code": row["p_id"],
+        "name": row["p_name"],
+        "category": row["cat_name"],
+        "stock": row["qty"],
+        "unit": row["mesure"],
+        "price": row["sprice"],
+        "price_display": _rs(row["sprice"]),
+        "supplier": row["supplier"],
+        "expiry": row["expiry_date"],
+        "product": product,
+    })
+
+
+def _audit_save_counts(db, aid):
+    """Persist the counted quantities posted from the counting page.
+    system_qty is snapshotted from the products table on the FIRST
+    count of a product, so later stock movements do not move the base
+    the differences are measured against."""
+    products = {r["p_id"]: r for r in db.execute("SELECT p_id, p_name, qty FROM products").fetchall()}
+    for p_id, prod in products.items():
+        raw = request.form.get("count_" + p_id, "").strip()
+        if raw == "":
+            continue
+        try:
+            counted = int(raw)
+        except ValueError:
+            continue
+        if counted < 0:
+            continue
+        existing = db.execute(
+            "SELECT id FROM audit_counts WHERE session_id=? AND p_id=?", (aid, p_id)
+        ).fetchone()
+        if existing:
+            db.execute(
+                "UPDATE audit_counts SET counted_qty=?, counted_on=? WHERE id=?",
+                (counted, _today(), existing["id"]),
+            )
+        else:
+            db.execute(
+                "INSERT INTO audit_counts (session_id, p_id, p_name, system_qty, counted_qty, counted_on)"
+                " VALUES (?,?,?,?,?,?)",
+                (aid, p_id, prod["p_name"], prod["qty"], counted, _today()),
+            )
+    db.commit()
+
+
+@app.route("/audit", methods=["GET", "POST"])
+@login_required
+def audit_list():
+    db = get_db()
+    if request.method == "POST":
+        note = request.form.get("note", "").strip() or None
+        cur = db.execute(
+            "INSERT INTO audit_sessions (started_on, status, by_name, note) VALUES (?,?,?,?)",
+            (_today(), "open", current_user()["name"] if current_user() else "system", note),
+        )
+        db.commit()
+        log_activity(db, "audit", "Started stock audit #%d" % cur.lastrowid)
+        db.commit()
+        flash("Stock audit #%d started." % cur.lastrowid)
+        return redirect(url_for("audit_detail", aid=cur.lastrowid))
+    sessions = db.execute("SELECT * FROM audit_sessions ORDER BY id DESC").fetchall()
+    rows = ""
+    for s in sessions:
+        n = db.execute(
+            "SELECT COUNT(*) FROM audit_counts WHERE session_id=? AND counted_qty IS NOT NULL",
+            (s["id"],),
+        ).fetchone()[0]
+        diffs = db.execute(
+            "SELECT COUNT(*) FROM audit_counts WHERE session_id=? AND counted_qty IS NOT NULL AND counted_qty != system_qty",
+            (s["id"],),
+        ).fetchone()[0]
+        del_btn = (
+            "<form method='post' action='/audit/delete/%d' style='display:inline'>"
+            "<button type='submit' class='btn-small btn-danger' onclick=\"return confirm('Delete this open audit session?')\">Delete</button></form>" % s["id"]
+        ) if (s["status"] == "open" and can_delete()) else ""
+        rows += (
+            "<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class='num'>%d counted</td>"
+            "<td class='num'>%d differ</td><td>%s</td>"
+            "<td><a class='btn btn-small' href='/audit/%d'>%s</a> %s</td></tr>"
+            % (s["id"], _fmt_date(s["started_on"]), _esc(s["status"]), _esc(s["by_name"] or "-"),
+               n, diffs, _esc(s["note"] or "-"), s["id"],
+               "Continue" if s["status"] == "open" else "View", del_btn)
+        )
+    body = """
+<h2>Stock Audit</h2>
+<p class="hint">Count the physical stock, compare it with the system stock, and apply the differences. Applying writes stock-history and activity-log entries.</p>
+<div class="panel"><h3>Start a New Audit</h3>
+  <form method="post" action="/audit"><div class="toolbar">
+    <input name="note" placeholder="Note (optional), e.g. Monthly count — Nov 2026">
+    <button type="submit">Start Audit</button>
+  </div></form>
+</div>
+<div class="panel"><table><tr><th>#</th><th>Started</th><th>Status</th><th>By</th><th class='num'>Counted</th><th class='num'>Differ</th><th>Note</th><th></th></tr>%s</table></div>
+""" % (rows if rows else "<tr><td colspan='8' class='muted'>No audit sessions yet.</td></tr>")
+    return page("Stock Audit", body, active="audit")
+
+
+@app.route("/audit/<int:aid>", methods=["GET", "POST"])
+@login_required
+def audit_detail(aid):
+    db = get_db()
+    sess = db.execute("SELECT * FROM audit_sessions WHERE id=?", (aid,)).fetchone()
+    if sess is None:
+        flash("Audit session not found.", "error")
+        return redirect(url_for("audit_list"))
+    if request.method == "POST" and sess["status"] == "open":
+        _audit_save_counts(db, aid)
+        flash("Counts saved.")
+        return redirect(url_for("audit_detail", aid=aid))
+    counts = {c["p_id"]: c for c in db.execute(
+        "SELECT * FROM audit_counts WHERE session_id=?", (aid,)).fetchall()}
+    products = db.execute("SELECT * FROM products ORDER BY p_name").fetchall()
+    lookup_code = request.args.get("code", "").strip()
+    lookup = None
+    lookup_miss = False
+    if lookup_code:
+        lookup = db.execute(
+            "SELECT * FROM products WHERE UPPER(p_id)=UPPER(?)", (lookup_code,)
+        ).fetchone()
+        if lookup is None:
+            lookup = db.execute("SELECT * FROM products WHERE p_name=?", (lookup_code,)).fetchone()
+        if lookup is None:
+            lookup_miss = True
+    hit_id = lookup["p_id"] if lookup else None
+    is_open = sess["status"] == "open"
+    table_rows = ""
+    for r in products:
+        c = counts.get(r["p_id"])
+        counted = c["counted_qty"] if c else None
+        # Compare against the snapshot taken at first count, not the
+        # live stock -- after applying, live stock equals the count.
+        sys_qty = c["system_qty"] if c else r["qty"]
+        if counted is not None:
+            diff = counted - sys_qty
+            diff_txt = ("<span class='low'>%+d</span>" % diff) if diff < 0 else (
+                "<span class='badge badge-green'>%+d</span>" % diff) if diff > 0 else "<span class='muted'>0</span>"
+            counted_cell = str(counted)
+        else:
+            diff_txt = "<span class='muted'>—</span>"
+            counted_cell = ""
+        if is_open:
+            counted_cell = (
+                '<input name="count_%s" type="number" min="0" value="%s" style="width:90px;padding:6px 8px">'
+                % (_esc(r["p_id"]), counted if counted is not None else "")
+            )
+        table_rows += (
+            "<tr%s><td>%s</td><td>%s</td><td>%s</td><td class='num'>%d</td><td class='num'>%s</td><td class='num'>%s</td></tr>"
+            % (" class='audit-hit'" if r["p_id"] == hit_id else "",
+               _esc(r["p_id"]), _esc(r["p_name"]), _esc(r["cat_name"] or "-"),
+               sys_qty, counted_cell, diff_txt)
+        )
+    lookup_html = ""
+    if lookup:
+        lookup_html = (
+            '<p class="flash">Found: <b>%s</b> — code %s, system stock %d %s.</p>'
+            % (_esc(lookup["p_name"]), _esc(lookup["p_id"]), lookup["qty"], _esc(lookup["mesure"] or ""))
+        )
+    elif lookup_miss:
+        lookup_html = '<p class="flash error">No product with code &lsquo;%s&rsquo;.</p>' % _esc(lookup_code)
+    if is_open:
+        actions = """
+<div class="toolbar no-print">
+  <button type="submit">Save Counts</button>
+  <button type="submit" formaction="/audit/__AID__/apply" onclick="return confirm('Apply all differences to stock and close this audit?')">Apply Adjustments &amp; Close</button>
+  <a class="btn btn-ghost" href="/audit">Back to Audits</a>
+</div>""".replace("__AID__", str(aid))
+        table_open = '<form method="post" action="/audit/%d">' % aid
+        table_close = "</form>"
+    else:
+        actions = '<div class="toolbar"><a class="btn btn-ghost" href="/audit">Back to Audits</a></div>'
+        table_open = ""
+        table_close = ""
+    body = """
+<h2>Stock Audit #__AID__ — __STATUS__</h2>
+<p class="hint">Started __STARTED__ by __BY____NOTE__ Counts are compared with the system stock shown; differences are applied only when you press Apply.</p>
+<div class="panel"><h3>Find Product by Code</h3>
+  <form method="get" action="/audit/__AID__"><div class="toolbar">
+    <input name="code" placeholder="e.g. P042 or product name" value="__CODE__">
+    <button type="submit" class="btn-small">Find</button>
+  </div></form>__LOOKUP__
+</div>
+__TABLE_OPEN__
+<div class="panel"><table data-no-enhance><tr><th>Code</th><th>Product</th><th>Category</th><th class='num'>System</th><th class='num'>Counted</th><th class='num'>Difference</th></tr>__ROWS__</table></div>
+__ACTIONS__
+__TABLE_CLOSE__
+""" .replace("__AID__", str(aid)).replace("__STATUS__", _esc(sess["status"])) \
+        .replace("__STARTED__", _fmt_date(sess["started_on"])).replace("__BY__", _esc(sess["by_name"] or "-")) \
+        .replace("__NOTE__", (" — " + _esc(sess["note"]) + ". ") if sess["note"] else "") \
+        .replace("__CODE__", _esc(lookup_code)).replace("__LOOKUP__", lookup_html) \
+        .replace("__ROWS__", table_rows).replace("__ACTIONS__", actions) \
+        .replace("__TABLE_OPEN__", table_open).replace("__TABLE_CLOSE__", table_close)
+    return page("Stock Audit #%d" % aid, body, active="audit")
+
+
+@app.route("/audit/<int:aid>/apply", methods=["POST"])
+@login_required
+def audit_apply(aid):
+    db = get_db()
+    sess = db.execute("SELECT * FROM audit_sessions WHERE id=?", (aid,)).fetchone()
+    if sess is None:
+        flash("Audit session not found.", "error")
+        return redirect(url_for("audit_list"))
+    if sess["status"] != "open":
+        flash("This audit is already closed.", "error")
+        return redirect(url_for("audit_detail", aid=aid))
+    _audit_save_counts(db, aid)
+    applied = 0
+    for c in db.execute("SELECT * FROM audit_counts WHERE session_id=?", (aid,)).fetchall():
+        if c["counted_qty"] is None or c["counted_qty"] == c["system_qty"]:
+            continue
+        db.execute("UPDATE products SET qty=? WHERE p_id=?", (c["counted_qty"], c["p_id"]))
+        log_stock(db, c["p_id"], c["p_name"], c["counted_qty"] - c["system_qty"], "Stock audit #%d" % aid)
+        applied += 1
+    db.execute("UPDATE audit_sessions SET status='closed' WHERE id=?", (aid,))
+    db.commit()
+    log_activity(db, "audit", "Applied stock audit #%d: %d product(s) adjusted" % (aid, applied))
+    db.commit()
+    flash("Audit #%d applied: %d product(s) adjusted, session closed." % (aid, applied))
+    return redirect(url_for("audit_detail", aid=aid))
+
+
+@app.route("/audit/delete/<int:aid>", methods=["POST"])
+@login_required
+@admin_required
+def audit_delete(aid):
+    db = get_db()
+    sess = db.execute("SELECT * FROM audit_sessions WHERE id=?", (aid,)).fetchone()
+    if sess is None:
+        flash("Audit session not found.", "error")
+    elif sess["status"] != "open":
+        flash("Only an open audit session can be deleted.", "error")
+    else:
+        db.execute("DELETE FROM audit_counts WHERE session_id=?", (aid,))
+        db.execute("DELETE FROM audit_sessions WHERE id=?", (aid,))
+        db.commit()
+        log_activity(db, "audit-delete", "Deleted open audit session #%d" % aid)
+        db.commit()
+        flash("Audit session #%d deleted." % aid)
+    return redirect(url_for("audit_list"))
 
 
 @app.route("/orders/export.csv")
@@ -3359,6 +5213,48 @@ def set_user_role(uid):
     return redirect(url_for("users"))
 
 
+@app.route("/settings", methods=["GET", "POST"])
+@login_required
+def settings():
+    """Shop settings -- name + UPI ID for the invoice payment QR.
+    Anyone signed in can view; only admins can change."""
+    db = get_db()
+    if request.method == "POST":
+        if not is_admin():
+            flash("Admin role required to change settings.", "error")
+            return redirect(url_for("settings"))
+        upi_id = request.form.get("upi_id", "").strip()
+        shop_name = request.form.get("shop_name", "").strip() or "Sales & Inventory"
+        if upi_id and ("@" not in upi_id or " " in upi_id):
+            flash("UPI ID looks invalid — it should look like name@bank.", "error")
+            return redirect(url_for("settings"))
+        set_setting(db, "upi_id", upi_id)
+        set_setting(db, "shop_name", shop_name)
+        db.commit()
+        log_activity(db, "settings", "Updated shop settings (UPI ID %s)" % ("set" if upi_id else "cleared"))
+        db.commit()
+        flash("Settings saved.")
+        return redirect(url_for("settings"))
+    upi_id = get_setting(db, "upi_id")
+    shop_name = get_setting(db, "shop_name", "Sales & Inventory")
+    status = ("Payment QR is ON — invoices show a scannable UPI QR for %s." % _esc(upi_id)) if upi_id \
+        else "No UPI ID saved yet — invoices show a hint instead of a payment QR."
+    body = """
+<h2>Settings</h2>
+<p class="hint">Shop details used across the app — the name on invoices and the UPI ID for payment QR codes.</p>
+<div class="panel"><dl class="kv"><dt>UPI QR status</dt><dd>__STATUS__</dd></dl>
+  <form method="post" action="/settings"><div class="form-grid">
+    <div class="field"><label>Shop Name</label><input name="shop_name" value="__SHOP__" placeholder="Sales & Inventory"></div>
+    <div class="field"><label>UPI ID</label><input name="upi_id" value="__UPI__" placeholder="e.g. myshop@okhdfcbank"></div>
+  </div><p class="hint">The UPI ID is shown on every invoice as a scannable QR code with the invoice total. Leave it blank to hide the QR.</p>
+  __ADMIN_NOTE__
+  <button type="submit">Save Settings</button></form>
+</div>
+""" .replace("__STATUS__", status).replace("__SHOP__", _esc(shop_name)).replace("__UPI__", _esc(upi_id)) \
+        .replace("__ADMIN_NOTE__", "" if is_admin() else '<p class="hint">Only an admin can change settings.</p>')
+    return page("Settings", body, active="settings")
+
+
 @app.route("/profile")
 @login_required
 def profile():
@@ -3602,6 +5498,114 @@ def delivery_receipt(did):
     return page("Delivery Receipt " + d["id"], body, active="deliveries")
 
 
+
+
+# ---------------------------------------------------------------------------
+# PWA (feature 9) -- install + fast load. No offline DATA sync: navigations
+# and /api calls are network-first, so data is always fresh; only the app
+# shell and CDN assets are cached. Manifest, worker and icons are public
+# (no login) so the browser can install the app from the login page too.
+# ---------------------------------------------------------------------------
+MANIFEST = {
+    "name": "Sales & Inventory",
+    "short_name": "SalesInv",
+    "description": "Sales and Inventory Management System — Enterprise Edition",
+    "start_url": "/",
+    "display": "standalone",
+    "background_color": "#0f2440",
+    "theme_color": "#16365c",
+    "icons": [
+        {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+        {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    ],
+}
+
+SW_JS = """
+var CACHE = 'sales-inventory-v1';
+var ASSETS = [
+  '/', '/login',
+  'https://cdn.jsdelivr.net/npm/@tabler/core@1.3.2/dist/css/tabler.min.css',
+  'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js',
+  'https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',
+  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap',
+  '/icon-192.png', '/icon-512.png', '/manifest.json'
+];
+self.addEventListener('install', function (e) {
+  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ASSETS); }).catch(function () {}));
+  self.skipWaiting();
+});
+self.addEventListener('activate', function (e) {
+  e.waitUntil(caches.keys().then(function (keys) {
+    return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+  }));
+  self.clients.claim();
+});
+self.addEventListener('fetch', function (e) {
+  if (e.request.method !== 'GET') return;
+  var url = new URL(e.request.url);
+  if (e.request.mode === 'navigate' || url.pathname.indexOf('/api/') === 0) {
+    e.respondWith(fetch(e.request).catch(function () { return caches.match(e.request); }));
+    return;
+  }
+  e.respondWith(caches.match(e.request).then(function (hit) {
+    if (hit) return hit;
+    return fetch(e.request).then(function (res) {
+      var copy = res.clone();
+      caches.open(CACHE).then(function (c) { c.put(e.request, copy); });
+      return res;
+    }).catch(function () { return caches.match('/'); });
+  }));
+});
+"""
+
+
+def _png_icon(size):
+    """App icon PNG, stdlib only: navy background, white 'S' from a 5x7
+    bitmap, scaled to fill the canvas."""
+    glyph = ["01110", "10001", "10000", "01110", "00001", "10001", "01110"]
+    scale = max(1, size // 14)
+    gw, gh = 5 * scale, 7 * scale
+    ox, oy = (size - gw) // 2, (size - gh) // 2
+    navy, white = (22, 54, 92), (255, 255, 255)
+    raw = bytearray()
+    for y in range(size):
+        raw.append(0)
+        for x in range(size):
+            gx, gy = (x - ox) // scale, (y - oy) // scale
+            on = 0 <= gx < 5 and 0 <= gy < 7 and glyph[gy][gx] == "1"
+            raw.extend(white if on else navy)
+
+    def chunk(kind, data):
+        c = struct.pack(">I", len(data)) + kind + data
+        return c + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
+
+
+@app.route("/manifest.json")
+def manifest():
+    return jsonify(MANIFEST)
+
+
+@app.route("/sw.js")
+def service_worker():
+    return app.response_class(SW_JS, mimetype="application/javascript",
+                              headers={"Cache-Control": "no-cache"})
+
+
+@app.route("/icon-192.png")
+def icon_192():
+    return app.response_class(_png_icon(192), mimetype="image/png",
+                              headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.route("/icon-512.png")
+def icon_512():
+    return app.response_class(_png_icon(512), mimetype="image/png",
+                              headers={"Cache-Control": "public, max-age=86400"})
 
 
 if __name__ == "__main__":
