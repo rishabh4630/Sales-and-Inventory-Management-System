@@ -44,6 +44,8 @@ import random
 import shutil
 import struct
 import urllib.parse
+import urllib.request
+import urllib.error
 import secrets
 import sqlite3
 import zlib
@@ -227,6 +229,13 @@ def init_db(seed=True):
             system_qty INTEGER NOT NULL DEFAULT 0,
             counted_qty INTEGER,
             counted_on TEXT
+        );
+        CREATE TABLE IF NOT EXISTS customers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL,
+            phone TEXT,
+            address TEXT,
+            created_on TEXT
         );
         """
     )
@@ -1777,6 +1786,7 @@ tbody tr:hover td { background: #f5f7ff; }
 /* ---------- forms & buttons ---------- */
 .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
 input, select { padding: 10px 12px; border: 1px solid #d7dce6; border-radius: 10px; font-size: 14px; font-family: inherit; color: var(--ink); background: #fff; transition: border-color .18s ease, box-shadow .18s ease; }
+input[type=hidden] { display: none !important; }
 input:focus, select:focus { outline: none; border-color: var(--brand-1); box-shadow: 0 0 0 3px var(--ring); }
 button, .btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 11px 20px; border: none; border-radius: 10px; font-size: 14px; font-weight: 600; line-height: 1.25; font-family: inherit; cursor: pointer; background: var(--brand-grad); color: #fff; text-decoration: none; box-shadow: 0 4px 12px rgba(29, 78, 216, .28); transition: transform .18s ease, box-shadow .18s ease, filter .18s ease; }
 button::after, .btn::after { content: ""; position: absolute; top: 0; left: -80%; width: 45%; height: 100%; background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .35), transparent); transform: skewX(-20deg); transition: left .5s ease; pointer-events: none; }
@@ -1967,6 +1977,11 @@ th.sortable:hover { color: var(--ink); }
 .scan-manual label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
 .scan-manual input { flex: 1; min-width: 0; }
 .scan-found, .scan-notfound { margin-top: 14px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 12px; background: var(--bg); }
+.prod-field { position: relative; }
+.prod-suggest { position: absolute; z-index: 30; left: 0; right: 0; top: 100%; margin-top: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(2,6,23,.18); max-height: 260px; overflow: auto; }
+.prod-suggest button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px; cursor: pointer; font: inherit; color: var(--ink); }
+.prod-suggest button:hover { background: var(--bg); }
+.prod-suggest .no-match { padding: 8px 10px; color: var(--ink-soft); }
 .scan-stock-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 10px; }
 .scan-stock-form .field { flex: 1; min-width: 120px; }
 .scan-stock-form button { margin: 0; }
@@ -1974,7 +1989,6 @@ th.sortable:hover { color: var(--ink); }
 </style></head>
 <body>
 <div class="layout">
-  {% if user_name %}
   <div class="sidebar">
     <div class="brand">
       <div class="brand-mark">S</div>
@@ -2016,9 +2030,7 @@ th.sortable:hover { color: var(--ink); }
     <a href="/search" class="{{ 'active' if active=='search' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>{{ t('search') }}</a>
     <div class="side-foot">Enterprise Edition &middot; Nov 2026<br>Flask + SQLite &middot; Firebase Auth</div>
   </div>
-  {% endif %}
   <div class="main">
-    {% if user_name %}
     <div class="topbar">
       <div class="crumb">Sales &amp; Inventory <b>/ {{ title }}</b></div>
       <form class="top-search" method="get" action="/search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input name="q" placeholder="{{ t('search_ph') }}" aria-label="Search"></form>
@@ -2027,13 +2039,14 @@ th.sortable:hover { color: var(--ink); }
       <button type="button" class="theme-toggle" id="theme-toggle" title="{{ t('toggle_theme') }}" aria-label="Toggle dark mode"><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m4.9 19.1 1.4-1.4"/><path d="m17.7 6.3 1.4-1.4"/></svg></button>
       <a class="lang-toggle" href="/lang/{{ 'en' if lang == 'hi' else 'hi' }}" title="{{ t('lang_toggle') }}">{{ 'English' if lang == 'hi' else '\u0939\u093f\u0928\u094d\u0926\u0940' }}</a>
       <button type="button" class="lang-toggle" id="install-btn" style="display:none" title="Install app">Install</button>
+      {% if user_name %}
       <div class="user-chip">
         <div class="user-avatar">{{ user_name[0] | upper }}</div>
         <div class="user">{{ user_name }}<small>{{ user_email }}</small></div>
       </div>
       <a class="signout" href="/logout">{{ t('sign_out') }}</a>
+      {% endif %}
     </div>
-    {% endif %}
     <div class="content">
       {% with messages = get_flashed_messages(with_categories=true) %}
         {% for category, message in messages %}
@@ -3049,6 +3062,10 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
   function showFound(p) {
     setStatus('Mil gaya: ' + p.name);
     if (mode === 'orders') {
+      var hid = document.getElementById('prodId');
+      var sInput = document.getElementById('prodSearch');
+      if (hid) { hid.value = p.code; }
+      if (sInput) { sInput.value = p.name; }
       var sel = document.querySelector('select[name="p_id"]');
       var note = document.getElementById('scanOrderNote');
       if (sel) { sel.value = p.code; }
@@ -3076,11 +3093,37 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
   function showNotFound(code) {
     setStatus('Product nahi mila: ' + code, true);
     var addUrl = '/products?new_code=' + encodeURIComponent(code);
-    resultEl.innerHTML = '<div class="scan-notfound">Code <b>' + esc(code) + '</b> ka koi product nahi mila.<br><br><a class="btn btn-small" href="' + addUrl + '">+ Add Product (code pehle se bhara hoga)</a></div>';
+    resultEl.innerHTML = '<div class="scan-notfound">Code <b>' + esc(code) + '</b> ka koi product nahi mila.<br><br>' +
+      '<button type="button" class="btn btn-small" id="scanOffBtn">Online se dhoondho</button> ' +
+      '<a class="btn btn-small" href="' + addUrl + '">+ Add Product (code pehle se bhara hoga)</a>' +
+      '<div id="scanOffResult" style="margin-top:10px"></div></div>';
+    var offBtn = document.getElementById('scanOffBtn');
+    if (offBtn) { offBtn.addEventListener('click', function () { lookupOnline(code); }); }
     if (mode === 'orders') {
       var note = document.getElementById('scanOrderNote');
       if (note) { note.innerHTML = 'Product nahi mila: <b>' + esc(code) + '</b> — <a href="' + addUrl + '">Add Product</a> se pehle jodein.'; }
     }
+  }
+  function lookupOnline(code) {
+    var box = document.getElementById('scanOffResult');
+    if (!box) return;
+    box.innerHTML = '<span class="muted">Online dhoondh rahe hain...</span>';
+    fetch('/api/product/openfoodfacts?code=' + encodeURIComponent(code))
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+      .then(function (res) {
+        if (res.status === 200 && res.body.found) {
+          var p = res.body;
+          var prefill = '/products?new_code=' + encodeURIComponent(code) + '&new_name=' + encodeURIComponent(p.name);
+          var img = p.image ? '<img src="' + esc(p.image) + '" alt="" style="max-width:120px;max-height:120px;border-radius:8px;display:block;margin-bottom:6px">' : '';
+          box.innerHTML = '<div class="scan-found">' + img + '<b>' + esc(p.name) + '</b>' +
+            (p.brand ? '<br><span class="muted">' + esc(p.brand) + '</span>' : '') +
+            (p.category ? '<br><span class="muted">' + esc(p.category) + '</span>' : '') +
+            '<br><a class="btn btn-small" href="' + prefill + '">+ Add Product (naam pehle se bhara hoga)</a></div>';
+        } else {
+          box.innerHTML = '<span class="scan-error">Online bhi nahi mila — naam manually type karke Add Product se jodein.</span>';
+        }
+      })
+      .catch(function () { box.innerHTML = '<span class="scan-error">Online lookup nahi ho paya (internet check karein) — naam manually type karke Add Product se jodein.</span>'; });
   }
   function stopScanner() {
     if (scanner && scanning) {
@@ -3236,6 +3279,7 @@ def products():
     q = request.args.get("q", "").strip()
     cat_filter = request.args.get("cat", "").strip()
     new_code = request.args.get("new_code", "").strip()
+    new_name = request.args.get("new_name", "").strip()
     new_code_notice = (
         '<p class="hint">Code <b>%s</b> ka product nahi mila — neeche naya product jodein, code pehle se bhara hai.</p>' % _esc(new_code)
         if new_code else ""
@@ -3336,7 +3380,7 @@ def products():
 </div>
 %s<div class="panel"><h3>Add Product</h3>
   <form method="post" action="/products"><div class="form-grid">
-    <div class="field"><label>Product Name</label><input name="p_name" placeholder="e.g. Ceiling Fan" required></div>
+    <div class="field"><label>Product Name</label><input name="p_name" value="%s" placeholder="e.g. Ceiling Fan" required></div>
     <div class="field"><label>Product Code (optional)</label><input name="p_id" value="%s" placeholder="Blank = auto code"></div>
     <div class="field"><label>Category</label><select name="cat_id">%s</select></div>
     %s
@@ -3356,6 +3400,7 @@ def products():
         cost_th,
         body_rows if body_rows else "<tr><td colspan='11' class='muted'>No products match.</td></tr>",
         new_code_notice,
+        _esc(new_name),
         _esc(new_code),
         _options(cats, "cat_id", "cat_name"),
         cost_field,
@@ -3775,23 +3820,97 @@ def orders():
                 _esc(r["orderno"]),
             )
         )
-    prod_opts = "".join(
-        '<option value="%s">%s (stock %d)</option>' % (_esc(p["p_id"]), _esc(p["p_name"]), p["qty"])
+    # Product autocomplete data: id + name + stock as JSON for the
+    # client-side filter (500 items is fine). Embedded via __PROD_JSON__
+    # after %-formatting so a '%' in a product name cannot break it.
+    prod_json = json.dumps([
+        {"id": p["p_id"], "name": p["p_name"], "stock": p["qty"]}
         for p in products
+    ])
+    # Customer-name datalist: quick-pick from known customers, free-text
+    # typing still works exactly as before (a new name places the order).
+    cust_names = db.execute(
+        "SELECT name AS c_name FROM customers "
+        "UNION SELECT c_name FROM customer_orders ORDER BY c_name"
+    ).fetchall()
+    cust_opts = "".join(
+        '<option value="%s">' % _esc(n[0]) for n in cust_names
     )
     body = """
 <h2>Customer Orders</h2>
 <p class="hint">Sales orders — placing one reduces stock automatically and creates a delivery. Click a row for details.</p>
 <div class="panel"><h3>New Customer Order</h3>
   <form method="post" action="/orders"><div class="form-grid">
-    <div class="field"><label>Customer Name</label><input name="c_name" placeholder="e.g. Rahul Verma" required></div>
+    <div class="field"><label>Customer Name</label><input name="c_name" list="customerList" placeholder="e.g. Rahul Verma" required></div>
     <div class="field"><label>Address</label><input name="address" placeholder="e.g. Aliganj, Lucknow"></div>
     <div class="field"><label>Phone</label><input name="phone_no" placeholder="98765 43210"></div>
-    <div class="field"><label>Product</label><select name="p_id">%s</select></div>
+    <div class="field prod-field"><label>Product</label><input id="prodSearch" placeholder="Search product by name or code…" autocomplete="off"><input type="hidden" name="p_id" id="prodId" value=""><div id="prodSuggest" class="prod-suggest" style="display:none"></div><div id="prodHint" class="hint"></div></div>
     <div class="field"><label>Scan Barcode</label><div><button type="button" class="btn btn-small" data-scan-open>Scan Barcode</button></div><div id="scanOrderNote" class="hint"></div></div>
     <div class="field"><label>Quantity</label><input name="qty" type="number" min="1" value="1"></div>
     <div class="field"><label>Discount (&#8377;)</label><input name="discount" type="number" step="0.01" min="0" value="0"></div>
   </div><button type="submit">Place Order</button></form>
+  <datalist id="customerList">%s</datalist>
+<script>
+(function () {
+  var input = document.getElementById('prodSearch');
+  var hid = document.getElementById('prodId');
+  var list = document.getElementById('prodSuggest');
+  var hint = document.getElementById('prodHint');
+  if (!input || !hid || !list) return;
+  var PRODS = __PROD_JSON__;
+  var picked = '';
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
+  function hide() { list.style.display = 'none'; list.innerHTML = ''; }
+  function render(q) {
+    q = (q || '').trim().toLowerCase();
+    if (!q) { hide(); return; }
+    var matches = PRODS.filter(function (p) {
+      return p.name.toLowerCase().indexOf(q) !== -1 || p.id.toLowerCase().indexOf(q) !== -1;
+    }).slice(0, 8);
+    if (!matches.length) {
+      list.innerHTML = '<div class="no-match">No product found — naam ya code dobara check karein.</div>';
+      list.style.display = 'block';
+      return;
+    }
+    list.innerHTML = matches.map(function (p) {
+      return '<button type="button" data-id="' + esc(p.id) + '" data-name="' + esc(p.name) + '">' + esc(p.name) + ' <span class="muted">(stock ' + p.stock + ')</span></button>';
+    }).join('');
+    list.style.display = 'block';
+  }
+  input.addEventListener('input', function () {
+    if (input.value !== picked) { hid.value = ''; picked = ''; }
+    render(input.value);
+  });
+  list.addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-id]');
+    if (!b) return;
+    hid.value = b.getAttribute('data-id');
+    picked = b.getAttribute('data-name');
+    input.value = picked;
+    hide();
+  });
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { hide(); return; }
+    if (e.key === 'Enter') {
+      var first = list.querySelector('button[data-id]');
+      if (first && list.style.display !== 'none') { e.preventDefault(); first.click(); }
+    }
+  });
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('#prodSuggest') && e.target !== input) { hide(); }
+  });
+  var form = input.closest('form');
+  if (form) {
+    form.addEventListener('submit', function (e) {
+      if (!hid.value) {
+        e.preventDefault();
+        if (hint) { hint.textContent = 'Please pick a product from the suggestions.'; }
+        input.focus();
+      }
+    });
+  }
+})();
+</script>
 </div>
 <div class="panel"><div class="toolbar" style="justify-content:space-between">
   <h3 style="margin:0">Order List</h3>
@@ -3799,7 +3918,8 @@ def orders():
   <a class="btn btn-small" href="/products">+ New Product</a></span>
 </div><table><tr><th>Order</th><th>Customer</th><th>Product</th><th>Price</th><th class='num'>Qty</th><th class='num'>Discount</th><th class='num'>Total</th><th>Ordered</th><th>Delivery</th><th>Status</th><th></th></tr>%s</table></div>
 %s
-""" % (prod_opts, body_rows if body_rows else "<tr><td colspan='11' class='muted'>No orders yet.</td></tr>", scan_ui("orders"))
+""" % (cust_opts, body_rows if body_rows else "<tr><td colspan='11' class='muted'>No orders yet.</td></tr>", scan_ui("orders"))
+    body = body.replace("__PROD_JSON__", prod_json)
     return page("Customer Orders", body, active="orders")
 
 
@@ -4732,6 +4852,62 @@ def product_by_code():
     })
 
 
+# ---------------------------------------------------------------------------
+# OpenFoodFacts barcode lookup (free API, no key)
+# When a scanned barcode is NOT in the shop's own DB, the scanner offers
+# an "Online se dhoondho" lookup against OpenFoodFacts, which knows
+# real-world grocery/food/cosmetic products by EAN-13/UPC barcode.
+# Stdlib urllib only -- no new pip dependency. The API being down is a
+# plain not-found, never a 500, so the scanner keeps working offline.
+# ---------------------------------------------------------------------------
+OFF_API_URL = "https://world.openfoodfacts.org/api/v0/product/%s.json"
+OFF_USER_AGENT = "SalesInventory/1.0 (shop inventory lookup)"
+
+
+def openfoodfacts_lookup(code):
+    """Look a barcode up on OpenFoodFacts. Returns a small dict with
+    name/brand/image/category, or None when the product is absent or
+    the API cannot be reached. Never raises."""
+    url = OFF_API_URL % urllib.parse.quote(code, safe="")
+    req = urllib.request.Request(url, headers={"User-Agent": OFF_USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            if resp.status != 200:
+                return None
+            data = json.loads(resp.read(2_000_000).decode("utf-8", "replace"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get("status") != 1:
+        return None
+    prod = data.get("product") or {}
+    if not isinstance(prod, dict):
+        return None
+    name = (prod.get("product_name") or prod.get("product_name_en")
+            or prod.get("generic_name") or "").strip()
+    if not name:
+        return None
+    brands = (prod.get("brands") or "").strip()
+    image = (prod.get("image_url") or prod.get("image_front_url") or "").strip()
+    cats = (prod.get("categories") or "").strip()
+    category = cats.split(",")[0].strip() if cats else ""
+    return {"name": name, "brand": brands, "image": image, "category": category}
+
+
+@app.route("/api/product/openfoodfacts")
+@login_required
+def product_openfoodfacts():
+    """Free OpenFoodFacts lookup for a scanned barcode that is NOT in
+    the shop's own DB. Digits only, 8-14 chars; anything else is a 400.
+    {found: true, name, brand, image, category} or {found: false}."""
+    code = request.args.get("code", "").strip()
+    if not re.fullmatch(r"\d{8,14}", code):
+        return jsonify({"found": False, "error": "invalid code"}), 400
+    result = openfoodfacts_lookup(code)
+    if result is None:
+        return jsonify({"found": False, "code": code})
+    return jsonify({"found": True, "code": code, **result})
+
+
 def _audit_save_counts(db, aid):
     """Persist the counted quantities posted from the counting page.
     system_qty is snapshotted from the products table on the FIRST
@@ -4986,6 +5162,34 @@ def orders_csv():
 def customers():
     db = get_db()
     if request.method == "POST":
+        if request.form.get("form_kind", "") == "add_customer":
+            # Add Customer form -- a new person with no orders yet.
+            name = request.form.get("cust_name", "").strip()
+            phone = request.form.get("phone", "").strip() or None
+            address = request.form.get("address", "").strip() or None
+            if not name:
+                flash("Customer ka naam bharna zaroori hai.", "error")
+                return redirect(url_for("customers"))
+            exists = db.execute(
+                "SELECT 1 FROM customers WHERE UPPER(name)=UPPER(?)", (name,)
+            ).fetchone()
+            if exists:
+                flash("Customer '%s' pehle se hai." % name, "error")
+                return redirect(url_for("customers"))
+            try:
+                db.execute(
+                    "INSERT INTO customers (name, phone, address, created_on)"
+                    " VALUES (?,?,?,?)",
+                    (name, phone, address, _today()),
+                )
+                db.commit()
+            except sqlite3.IntegrityError:
+                flash("Customer '%s' pehle se hai." % name, "error")
+                return redirect(url_for("customers"))
+            log_activity(db, "customer", "Added customer %s" % name)
+            db.commit()
+            flash("Customer %s add ho gaya." % name)
+            return redirect(url_for("customers"))
         c_name = request.form.get("c_name", "").strip()
         try:
             amount = float(request.form.get("amount", "0"))
@@ -5007,7 +5211,12 @@ def customers():
         db.commit()
         flash("Payment of %s recorded for %s." % (_rs(amount), c_name))
         return redirect(url_for("customers"))
-    names = db.execute("SELECT DISTINCT c_name FROM customer_orders ORDER BY c_name").fetchall()
+    # Payment dropdown + ledger: customers table UNION names from orders,
+    # so a newly added customer appears immediately, before any order.
+    names = db.execute(
+        "SELECT name AS c_name FROM customers "
+        "UNION SELECT c_name FROM customer_orders ORDER BY c_name"
+    ).fetchall()
     ledger = []
     for (c_name,) in names:
         orders = db.execute(
@@ -5052,6 +5261,14 @@ __PAYS__
     body = """
 <h2>Customer Management</h2>
 <p class="hint">Customer ledger — every customer's orders, totals, paid amount and balance due, plus payment history.</p>
+<div class="panel"><h3>Add Customer</h3>
+  <form method="post" action="/customers"><div class="form-grid">
+    <input type="hidden" name="form_kind" value="add_customer">
+    <div class="field"><label>Customer Name</label><input name="cust_name" placeholder="e.g. Ramesh Kumar" required></div>
+    <div class="field"><label>Phone</label><input name="phone" placeholder="e.g. 9876543210"></div>
+    <div class="field"><label>Address</label><input name="address" placeholder="Optional"></div>
+  </div><button type="submit">Add Customer</button></form>
+</div>
 <div class="panel"><h3>Record a Payment</h3>
   <form method="post" action="/customers"><div class="form-grid">
     <div class="field"><label>Customer</label><select name="c_name">__OPTS__</select></div>
