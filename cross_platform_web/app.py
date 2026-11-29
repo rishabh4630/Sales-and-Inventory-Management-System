@@ -258,7 +258,13 @@ def _migrate(db):
     ).fetchall():
         cols[tbl] = {r[1] for r in db.execute("PRAGMA table_info(%s)" % tbl).fetchall()}
     wanted = {
-        "products": [("expiry_date", "TEXT")],
+        # barcode: the real-world EAN/GTIN printed on the product. The
+        # scanner used to store a scanned barcode as p_id; a barcode
+        # column lets an existing product (P001...) keep its code AND be
+        # found by its real barcode -- no duplicate product needed.
+        # Saving a barcode remembers the price + expiry with it, so the
+        # next scan of the same barcode fills name + price + expiry.
+        "products": [("expiry_date", "TEXT"), ("barcode", "TEXT")],
         "customer_orders": [("discount", "REAL NOT NULL DEFAULT 0")],
         "deliveries": [("partner", "TEXT"), ("eta", "TEXT")],
     }
@@ -798,6 +804,434 @@ _GEN_POOLS = (
 )
 
 
+
+
+# Phase-2 seed pools (P501-P1000). Kept SEPARATE from _GEN_POOLS on
+# purpose: phase 1 shuffles _GEN_POOLS with Random(42), so adding
+# bases there would change the shuffle and break byte-identity of
+# P030-P500. Phase 2 reads these pools plus the phase-1 leftovers
+# (combos from _GEN_POOLS whose names are not in the DB yet).
+_GEN_POOLS_EXTRA = (
+    {"cat_id": "CT01", "cat_name": "Electronics", "suppliers": ('Gupta Electronics', 'Singh Electronics'),
+     "mesure": "Piece", "lo": 49, "hi": 4999, "expiry": None,
+     "bases": [
+        ("Air Cooler", ['Desert', 'Tower', 'Personal']),
+        ("Refrigerator", ['Single Door 180L', 'Double Door 260L']),
+        ("Washing Machine", ['Semi Auto 7kg', 'Top Load 8kg']),
+        ("Microwave Oven", ['20L Solo', '28L Convection']),
+        ("Television", ['32 inch', '43 inch Smart']),
+        ("Air Conditioner", ['1 Ton Split', '1.5 Ton Split']),
+        ("Electric Chimney", ['60cm', '90cm']),
+        ("Food Processor", ['750W']),
+        ("Vacuum Cleaner", ['Dry', 'Wet & Dry']),
+        ("Sewing Machine", ['Manual', 'Electric']),
+        ("Air Fryer", ['4L', '5.5L']),
+        ("Coffee Maker", ['Drip', 'Espresso']),
+        ("Water Dispenser", ['Hot & Cold']),
+        ("Inverter", ['1000VA', '2000VA']),
+        ("Solar Panel", ['100W', '200W']),
+        ("CCTV DVR", ['4-Channel', '8-Channel']),
+        ("Set Top Box", ['HD', '4K']),
+        ("DVD Player", ['Standard']),
+        ("Bluetooth Headphones", ['Over-Ear', 'Neckband']),
+        ("Smart Watch", ['Basic', 'AMOLED']),
+        ("Wireless Mouse", ['Standard', 'Gaming']),
+        ("Keyboard", ['Wired', 'Wireless']),
+        ("Webcam", ['HD', 'Full HD']),
+        ("Pen Drive", ['32GB', '64GB', '128GB']),
+        ("Memory Card", ['32GB', '64GB']),
+        ("Power Strip", ['4-Socket', '6-Socket']),
+        ("Night Lamp", ['Sensor', 'Plug-in']),
+        ("Emergency Torch", ['LED', 'Solar']),
+        ("Rechargeable Battery", ['AA Pack of 2', 'AAA Pack of 2']),
+        ("Soldering Iron", ['25W', '60W']),
+        ("Multimeter", ['Digital']),
+        ("Electric Screwdriver", ['Cordless']),
+        ("Door Lock", ['Smart', 'Deadbolt']),
+        ("Electric Grill", ['Sandwich', 'BBQ']),
+    ]},
+    {"cat_id": "CT02", "cat_name": "Groceries", "suppliers": ('Sharma Traders',),
+     "mesure": "Kg", "lo": 19, "hi": 999, "expiry": (90, 365),
+     "bases": [
+        ("Arhar Dal", ['1kg', '5kg']),
+        ("Kabuli Chana", ['500g', '1kg']),
+        ("Black Chana", ['500g', '1kg']),
+        ("Green Moong Whole", ['500g', '1kg']),
+        ("Matar White", ['500g', '1kg']),
+        ("Cowpea Lobia", ['500g', '1kg']),
+        ("Kulthi Horse Gram", ['500g', '1kg']),
+        ("Rice Flour", ['500g', '1kg']),
+        ("Rava Upma", ['500g', '1kg']),
+        ("Maize Flour", ['500g', '1kg']),
+        ("Jowar Flour", ['500g', '1kg']),
+        ("Bajra Flour", ['500g', '1kg']),
+        ("Ragi Flour", ['500g', '1kg']),
+        ("Kuttu Atta", ['500g', '1kg']),
+        ("Chilli Flakes", ['50g', '100g']),
+        ("Amchur Powder", ['50g', '100g']),
+        ("Anardana", ['50g', '100g']),
+        ("Ajwain", ['50g', '100g']),
+        ("Methi Seeds", ['100g', '250g']),
+        ("Saunf", ['100g', '250g']),
+        ("Elaichi Green", ['50g']),
+        ("Elaichi Black", ['50g']),
+        ("Jaiphal Nutmeg", ['50g']),
+        ("Javantri Mace", ['50g']),
+        ("Dalchini Cinnamon", ['50g', '100g']),
+        ("Hing Asafoetida", ['50g']),
+        ("Kesar Saffron", ['1g', '2g']),
+        ("Brown Sugar", ['500g', '1kg']),
+        ("Mishri", ['500g', '1kg']),
+        ("Gud Powder", ['500g', '1kg']),
+    ]},
+    {"cat_id": "CT03", "cat_name": "Stationery", "suppliers": ('Verma General Store',),
+     "mesure": "Piece", "lo": 9, "hi": 999, "expiry": None,
+     "bases": [
+        ("Ruled Notebook", ['150pg', '250pg']),
+        ("Unruled Notebook", ['100pg', '200pg']),
+        ("Spiral Notebook", ['150pg', '300pg']),
+        ("Hard Bound Notebook", ['200pg']),
+        ("Long Book", ['200pg', '400pg']),
+        ("Short Book", ['100pg', '200pg']),
+        ("Maths Copy", ['100pg', '200pg']),
+        ("Hindi Copy", ['100pg']),
+        ("English Copy", ['100pg']),
+        ("Drawing Copy", ['A4', 'A3']),
+        ("Ball Pen Blue", ['Pack of 5', 'Pack of 10']),
+        ("Ball Pen Black", ['Pack of 5', 'Pack of 10']),
+        ("Ball Pen Red", ['Pack of 5']),
+        ("Gel Pen Blue", ['Pack of 10', 'Pack of 20']),
+        ("Gel Pen Black", ['Pack of 5']),
+        ("Gel Pen Red", ['Pack of 5']),
+        ("Fountain Pen", ['Standard', 'Premium']),
+        ("Ink Bottle", ['Blue', 'Black']),
+        ("Lead Pencil", ['Pack of 10']),
+        ("Mechanical Pencil", ['0.5mm', '0.7mm']),
+        ("Pencil Leads", ['Pack of 10']),
+        ("Eraser Dust Free", ['Pack of 5']),
+        ("Scale Plastic", ['15cm', '30cm']),
+        ("Scale Steel", ['15cm', '30cm']),
+        ("Set Square", ['45deg', '30-60deg']),
+        ("Divider", ['Standard']),
+        ("Protractor", ['180deg']),
+        ("Instrument Box", ['Standard']),
+        ("Crayon Oil Pastels", ['12 Shades', '24 Shades']),
+        ("Poster Colours", ['6 Shades', '12 Shades']),
+        ("Acrylic Colours", ['6 Shades', '12 Shades']),
+        ("Paint Brush Set", ['Pack of 6', 'Pack of 12']),
+        ("Palette", ['Plastic', 'Wood']),
+        ("Canvas Board", ['8x10', '12x16']),
+        ("Sketch Book", ['A4', 'A3']),
+        ("Origami Paper", ['Pack of 50', 'Pack of 100']),
+        ("Glitter Paper", ['Pack of 10']),
+        ("Foam Sheets", ['Pack of 10']),
+        ("Fevicol MR", ['50g', '200g']),
+        ("Glue Gun", ['Standard']),
+        ("Glue Gun Sticks", ['Pack of 10']),
+        ("Double Side Tape", ['Standard']),
+        ("Masking Tape", ['1 inch', '2 inch']),
+        ("Brown Tape", ['2 inch']),
+        ("Packing Tape", ['2 inch']),
+        ("Washi Tape", ['Pack of 3']),
+        ("Document Folder", ['Plastic', 'Leather']),
+        ("Expanding File", ['A4']),
+        ("L Folder", ['Pack of 10']),
+        ("Clear Bag", ['Pack of 10']),
+        ("Button Folder", ['Pack of 5']),
+        ("Spring File", ['Pack of 5']),
+        ("Box File", ['A4']),
+        ("Clip File", ['A4']),
+        ("Report Cover", ['Pack of 10']),
+        ("Laminating Pouch", ['Pack of 50']),
+        ("A3 Paper Rim", ['500 Sheets']),
+        ("Colour Paper", ['Pack of 50']),
+        ("Tracing Paper", ['Pack of 20']),
+        ("Butter Paper", ['Pack of 20']),
+        ("Carbon Paper", ['Pack of 10']),
+        ("Sticker Paper", ['Pack of 10']),
+        ("Photo Paper", ['Pack of 20']),
+        ("White Board Marker", ['Pack of 4']),
+        ("Permanent Marker", ['Pack of 4']),
+        ("CD Marker", ['Single']),
+        ("Correction Fluid", ['Single']),
+        ("Correction Tape", ['Single']),
+        ("Rubber Stamp", ['Custom']),
+        ("Date Stamp", ['Standard']),
+        ("Numbering Machine", ['Standard']),
+        ("Paper Shredder", ['Manual']),
+        ("Laminator", ['A4']),
+        ("Binding Machine", ['Standard']),
+        ("Spiral Binding Rings", ['Pack of 50']),
+        ("Binding Covers", ['Pack of 50']),
+        ("Scientific Calculator", ['Standard']),
+        ("Financial Calculator", ['Standard']),
+        ("Stopwatch", ['Digital']),
+        ("Magnifying Glass", ['Standard']),
+        ("Desk Organizer", ['Plastic', 'Wood']),
+        ("Pen Stand", ['Plastic', 'Metal']),
+        ("Book Stand", ['Metal']),
+        ("Reading Lamp", ['LED', 'Clip-on']),
+        ("Study Table", ['Foldable']),
+        ("School Desk", ['Standard']),
+        ("Notice Board", ['2x3 ft']),
+        ("Pin Board", ['2x3 ft']),
+        ("Marker Duster", ['Standard']),
+        ("Leave Application Pad", ['100 Sheets']),
+        ("Cash Memo Book", ['100 Bills']),
+        ("Receipt Book", ['100 Receipts', '200 Receipts']),
+        ("Challan Book", ['100 Challans']),
+        ("Voucher Book", ['100 Vouchers']),
+        ("Ledger Book", ['200pg', '400pg']),
+        ("Stock Register", ['200pg']),
+        ("Visitor Book", ['200pg']),
+        ("Planner", ['2026', '2027']),
+        ("Calendar", ['Wall', 'Desk']),
+        ("Notebook Cover", ['Pack of 10']),
+        ("Brown Paper Roll", ['5m']),
+        ("Gift Wrap", ['Pack of 5']),
+        ("Ribbon Roll", ['Standard']),
+        ("Gift Tags", ['Pack of 20']),
+        ("Postcard", ['Pack of 10']),
+        ("Inland Letter", ['Pack of 10']),
+        ("Stamp Album", ['Standard']),
+        ("Pencil Box", ['Single', 'Double Deck']),
+    ]},
+    {"cat_id": "CT04", "cat_name": "Clothing", "suppliers": ('Khan Garments',),
+     "mesure": "Piece", "lo": 49, "hi": 2499, "expiry": None,
+     "bases": [
+        ("Cotton Shirt", ['M', 'L', 'XL']),
+        ("Linen Shirt", ['M', 'L']),
+        ("Denim Shirt", ['M', 'L']),
+        ("Check Shirt", ['M', 'L', 'XL']),
+        ("Polo T-Shirt", ['M', 'L', 'XL']),
+        ("Round Neck T-Shirt", ['S', 'M', 'L', 'XL']),
+        ("V-Neck T-Shirt", ['M', 'L']),
+        ("Printed T-Shirt", ['M', 'L']),
+        ("Full Sleeve T-Shirt", ['M', 'L']),
+        ("Kurta Cotton Women", ['M', 'L']),
+        ("Kurti", ['M', 'L', 'XL']),
+        ("Anarkali Kurti", ['M', 'L']),
+        ("Palazzo", ['M', 'L']),
+        ("Patiala Salwar", ['M', 'L']),
+        ("Churidar", ['M', 'L']),
+        ("Blouse", ['M', 'L']),
+        ("Petticoat", ['M', 'L']),
+        ("Georgette Saree", ['Printed', 'Plain']),
+        ("Chiffon Saree", ['Printed']),
+        ("Banarasi Saree", ['Zari']),
+        ("Lehenga Choli", ['M', 'L']),
+        ("Gown", ['M', 'L']),
+        ("Maxi Dress", ['M', 'L']),
+        ("Midi Dress", ['M', 'L']),
+        ("Skirt", ['M', 'L']),
+        ("Top Women", ['M', 'L']),
+        ("Shrugs", ['M', 'L']),
+        ("Cardigan", ['M', 'L', 'XL']),
+        ("Sweatshirt", ['M', 'L']),
+        ("Blazer Men", ['M', 'L']),
+        ("Blazer Women", ['M', 'L']),
+    ]},
+    {"cat_id": "CT05", "cat_name": "Home & Kitchen", "suppliers": ('Agarwal Home Needs',),
+     "mesure": "Piece", "lo": 29, "hi": 2999, "expiry": None,
+     "bases": [
+        ("Steel Jug", ['1L', '2L']),
+        ("Steel Dabba", ['Small', 'Large']),
+        ("Steel Container", ['Set of 3']),
+        ("Steel Thali", ['Standard']),
+        ("Steel Tumbler", ['Set of 4']),
+        ("Brass Lota", ['Standard']),
+        ("Copper Jug", ['1L']),
+        ("Copper Glass", ['Set of 2']),
+        ("Aluminium Kadhai", ['Small', 'Large']),
+        ("Aluminium Cooker", ['3L', '5L']),
+        ("Non-Stick Kadhai", ['Small', 'Large']),
+        ("Non-Stick Fry Pan", ['Small', 'Large']),
+        ("Iron Tawa", ['Small', 'Large']),
+        ("Cast Iron Skillet", ['Standard']),
+        ("Appam Pan", ['Standard']),
+        ("Kuzhi Paniyaram Pan", ['Standard']),
+        ("Puttu Maker", ['Steel']),
+        ("Steamer", ['2-Tier', '3-Tier']),
+        ("Dhokla Maker", ['Standard']),
+        ("Momo Steamer", ['Standard']),
+        ("Sandwich Griller", ['2-Slice']),
+        ("Roti Maker", ['Electric']),
+        ("Flour Sieve", ['Steel', 'Plastic']),
+        ("Grater", ['Steel']),
+        ("Peeler", ['Standard', 'Y-Shape']),
+        ("Garlic Press", ['Steel']),
+        ("Lemon Squeezer", ['Steel', 'Plastic']),
+        ("Coconut Scraper", ['Manual']),
+        ("Mortar Pestle", ['Stone', 'Steel']),
+        ("Spice Grinder", ['Manual']),
+        ("Knife Sharpener", ['Standard']),
+        ("Scissors Kitchen", ['Standard']),
+        ("Tongs", ['Steel']),
+        ("Ladle", ['Steel', 'Wood']),
+        ("Spatula", ['Steel', 'Wood', 'Silicone']),
+        ("Whisk", ['Steel']),
+        ("Masher", ['Steel']),
+        ("Strainer", ['Steel', 'Plastic']),
+        ("Colander", ['Steel', 'Plastic']),
+        ("Funnel", ['Steel', 'Plastic']),
+        ("Measuring Cups", ['Set of 4']),
+        ("Measuring Spoons", ['Set of 5']),
+        ("Mixing Bowl", ['Steel Set', 'Plastic Set']),
+        ("Serving Bowl", ['Steel', 'Ceramic']),
+        ("Soup Bowl", ['Set of 6']),
+        ("Dinner Plate", ['Ceramic Set of 6']),
+        ("Quarter Plate", ['Set of 6']),
+        ("Tea Cup", ['Ceramic Set of 6']),
+        ("Coffee Mug", ['Ceramic', 'Steel']),
+        ("Beer Mug", ['Glass']),
+        ("Wine Glass", ['Set of 2']),
+        ("Juice Glass", ['Set of 6']),
+        ("Water Jug Glass", ['1.5L']),
+        ("Vacuum Flask", ['500ml', '1L']),
+        ("Hot Pot", ['1L', '2L']),
+        ("Ice Box", ['Small', 'Large']),
+        ("Cooler Box", ['20L']),
+        ("Lunch Bag", ['Insulated']),
+        ("Snack Box", ['2-Compartment']),
+        ("Fridge Storage Box", ['Set of 3']),
+        ("Spice Jar", ['Set of 6']),
+        ("Pickle Jar", ['Glass', 'Ceramic']),
+        ("Cookie Jar", ['Glass']),
+        ("Bread Box", ['Steel', 'Plastic']),
+        ("Egg Tray", ['12 Eggs']),
+        ("Butter Dish", ['Ceramic']),
+        ("Salt Pepper Set", ['Standard']),
+        ("Oil Dispenser", ['500ml', '1L']),
+        ("Vinegar Bottle", ['Glass']),
+        ("Soap Dispenser", ['Plastic', 'Steel']),
+        ("Toothbrush Holder", ['Plastic']),
+        ("Soap Case", ['Plastic', 'Steel']),
+    ]},
+    {"cat_id": "CT06", "cat_name": "Personal Care", "suppliers": ('Mehta Distributors',),
+     "mesure": "Piece", "lo": 19, "hi": 999, "expiry": (90, 365),
+     "bases": [
+        ("Handmade Soap", ['Neem', 'Sandal']),
+        ("Liquid Soap", ['250ml', '500ml']),
+        ("Baby Wash", ['200ml']),
+        ("Face Scrub", ['50g', '100g']),
+        ("Face Pack", ['50g', '100g']),
+        ("Face Toner", ['100ml', '200ml']),
+        ("Face Serum", ['30ml']),
+        ("Night Cream", ['50g']),
+        ("Day Cream", ['50g']),
+        ("Under Eye Cream", ['15g']),
+        ("Lip Scrub", ['Single']),
+        ("Lipstick", ['Matte', 'Glossy']),
+        ("Lip Liner", ['Single']),
+        ("Foundation", ['30ml']),
+        ("Compact Powder", ['Single']),
+        ("Blush", ['Single']),
+        ("Eyeliner", ['Liquid', 'Pencil']),
+        ("Mascara", ['Single']),
+        ("Eyeshadow Palette", ['12 Shades']),
+        ("Makeup Brush Set", ['Pack of 8']),
+        ("Makeup Remover", ['100ml']),
+        ("Cotton Pads", ['Pack of 50']),
+        ("Nail Polish Remover", ['100ml']),
+        ("Nail File", ['Single', 'Pack of 3']),
+        ("Cuticle Oil", ['10ml']),
+        ("Hair Serum", ['100ml']),
+        ("Hair Spa Cream", ['200g']),
+        ("Hair Mask", ['200g']),
+        ("Conditioner", ['180ml', '340ml']),
+        ("Hair Spray", ['200ml']),
+        ("Hair Gel", ['100g', '250g']),
+        ("Hair Wax", ['100g']),
+        ("Beard Oil", ['30ml']),
+        ("Beard Wash", ['100ml']),
+        ("Beard Balm", ['50g']),
+        ("Mustache Wax", ['Single']),
+        ("Shaving Gel", ['100ml', '200ml']),
+        ("Shaving Foam", ['200ml']),
+        ("Pre-Shave Oil", ['30ml']),
+        ("Razor Blade", ['Pack of 5', 'Pack of 10']),
+        ("Disposable Razor", ['Pack of 5']),
+        ("Electric Shaver", ['Standard']),
+        ("Body Wash", ['250ml', '500ml']),
+        ("Shower Gel", ['250ml']),
+        ("Loofah", ['Standard']),
+        ("Bath Sponge", ['Standard']),
+        ("Pumice Stone", ['Standard']),
+        ("Foot Cream", ['50g']),
+        ("Foot Scrub", ['100g']),
+        ("Hand Cream", ['50g', '100g']),
+        ("Body Butter", ['200g']),
+        ("Massage Oil", ['100ml', '200ml']),
+        ("Baby Massage Oil", ['100ml']),
+        ("Baby Lotion", ['100ml', '200ml']),
+        ("Baby Cream", ['50g', '100g']),
+        ("Baby Rash Cream", ['50g']),
+        ("Diaper Rash Cream", ['50g']),
+        ("Kids Toothpaste", ['50g', '100g']),
+        ("Kids Toothbrush", ['Soft']),
+        ("Mouthwash", ['250ml', '500ml']),
+        ("Dental Floss", ['50m']),
+        ("Tongue Cleaner", ['Steel', 'Plastic']),
+        ("Tooth Powder", ['50g']),
+        ("Herbal Toothpaste", ['100g', '200g']),
+        ("Neem Toothpaste", ['100g']),
+        ("Charcoal Toothpaste", ['100g']),
+        ("Sensitive Toothpaste", ['100g']),
+        ("Whitening Toothpaste", ['100g']),
+        ("Neem Face Wash", ['50ml', '100ml']),
+        ("Charcoal Face Wash", ['50ml', '100ml']),
+        ("Aloe Face Wash", ['100ml']),
+        ("Saffron Face Wash", ['100ml']),
+        ("Turmeric Cream", ['50g']),
+        ("Kumkumadi Oil", ['12ml']),
+        ("Chandan Powder", ['50g', '100g']),
+        ("Multani Mitti", ['100g', '200g']),
+        ("Besan Face Pack", ['100g']),
+        ("Ubtan Powder", ['100g']),
+        ("Attar", ['6ml', '12ml']),
+        ("Body Spray", ['150ml']),
+        ("Prickly Heat Powder", ['100g', '150g']),
+        ("Antiseptic Cream", ['25g', '50g']),
+        ("Burn Cream", ['25g']),
+        ("Itch Cream", ['25g']),
+        ("Corn Caps", ['Pack of 6']),
+        ("Cotton Roll", ['100g']),
+        ("Gauze Bandage", ['Pack of 2']),
+        ("Crepe Bandage", ['Standard']),
+        ("Adhesive Tape", ['Standard']),
+        ("Hydrogen Peroxide", ['100ml']),
+        ("Panty Liners", ['Pack of 20']),
+        ("Maternity Pads", ['Pack of 10']),
+        ("Adult Diapers", ['Pack of 10']),
+        ("Underpads", ['Pack of 5']),
+        ("Hot Water Bag", ['Standard']),
+        ("Ice Pack", ['Standard']),
+        ("Thermometer", ['Digital']),
+        ("BP Monitor", ['Digital']),
+        ("Glucometer", ['Standard']),
+        ("Pulse Oximeter", ['Standard']),
+        ("Weighing Scale", ['Digital']),
+        ("First Aid Kit", ['Standard']),
+        ("ORS Powder", ['Pack of 10']),
+        ("Glucose Powder", ['500g']),
+        ("Protein Powder", ['500g']),
+        ("Chyawanprash", ['500g', '1kg']),
+        ("Amla Juice", ['500ml', '1L']),
+        ("Aloe Juice", ['500ml', '1L']),
+        ("Triphala Powder", ['100g']),
+        ("Ashwagandha Powder", ['100g']),
+        ("Giloy Juice", ['500ml']),
+        ("Tulsi Drops", ['30ml']),
+        ("Vitamin C Tablets", ['Pack of 20']),
+        ("Multivitamin Tablets", ['Pack of 30']),
+        ("Calcium Tablets", ['Pack of 30']),
+        ("Iron Tablets", ['Pack of 30']),
+        ("Zinc Tablets", ['Pack of 20']),
+        ("Fish Oil Capsules", ['Pack of 30']),
+    ]},
+)
+
+
 # Price tiers per category: (lo, hi) selling-price band. Most bases use
 # the default tier (M, or S for Stationery); _GEN_TIERS lists the rest.
 # This keeps small items cheap (a correction pen is never Rs. 449) and
@@ -856,6 +1290,79 @@ _GEN_TIERS = {
     "Face Mask": "S", "Henna Mehndi": "S", "Rose Water": "S", "Glycerine": "S",
     "Vaseline": "S", "Cold Cream": "S", "Aloe Vera Gel": "S", "Shaving Brush": "S",
     "Perfume": "L",
+    # Electronics (phase 2)
+    "Air Cooler": "L", "Refrigerator": "L", "Washing Machine": "L",
+    "Microwave Oven": "L", "Television": "L", "Air Conditioner": "L",
+    "Electric Chimney": "L", "Food Processor": "L", "Vacuum Cleaner": "L",
+    "Sewing Machine": "L", "Air Fryer": "L", "Coffee Maker": "L",
+    "Water Dispenser": "L", "Inverter": "L", "Solar Panel": "L",
+    "CCTV DVR": "L", "Smart Watch": "L", "Night Lamp": "S",
+    "Emergency Torch": "S", "Rechargeable Battery": "S",
+    "Soldering Iron": "S",
+    # Groceries (phase 2)
+    "Kabuli Chana": "S", "Black Chana": "S", "Green Moong Whole": "S",
+    "Matar White": "S", "Cowpea Lobia": "S", "Kulthi Horse Gram": "S",
+    "Rice Flour": "S", "Rava Upma": "S", "Maize Flour": "S",
+    "Jowar Flour": "S", "Bajra Flour": "S", "Ragi Flour": "S",
+    "Kuttu Atta": "S", "Chilli Flakes": "S", "Amchur Powder": "S",
+    "Anardana": "S", "Ajwain": "S", "Methi Seeds": "S", "Saunf": "S",
+    "Dalchini Cinnamon": "S", "Brown Sugar": "S", "Mishri": "S",
+    "Gud Powder": "S",
+    # Stationery (phase 2)
+    "Fountain Pen": "M", "Scale Steel": "M", "Instrument Box": "M",
+    "Canvas Board": "M", "Glue Gun": "M", "Expanding File": "M",
+    "Box File": "M", "Laminating Pouch": "M", "A3 Paper Rim": "M",
+    "Photo Paper": "M", "Rubber Stamp": "M", "Date Stamp": "M",
+    "Numbering Machine": "L", "Paper Shredder": "L", "Laminator": "L",
+    "Binding Machine": "L", "Scientific Calculator": "L",
+    "Financial Calculator": "L", "Stopwatch": "M", "Desk Organizer": "M",
+    "Pen Stand": "M", "Book Stand": "M", "Reading Lamp": "M",
+    "Study Table": "L", "School Desk": "L", "Notice Board": "L",
+    "Pin Board": "M", "Ledger Book": "M", "Stock Register": "M",
+    "Visitor Book": "M", "Planner": "M", "Stamp Album": "M",
+    "Pencil Box": "M",
+    # Clothing (phase 2)
+    "Anarkali Kurti": "L", "Petticoat": "S", "Georgette Saree": "L",
+    "Chiffon Saree": "L", "Banarasi Saree": "L", "Lehenga Choli": "L",
+    "Gown": "L", "Blazer Men": "L", "Blazer Women": "L",
+    # Home & Kitchen (phase 2)
+    "Steel Dabba": "S", "Iron Tawa": "S", "Roti Maker": "L",
+    "Flour Sieve": "S", "Grater": "S", "Peeler": "S", "Garlic Press": "S",
+    "Lemon Squeezer": "S", "Coconut Scraper": "S", "Knife Sharpener": "S",
+    "Scissors Kitchen": "S", "Tongs": "S", "Ladle": "S", "Spatula": "S",
+    "Whisk": "S", "Masher": "S", "Strainer": "S", "Colander": "S",
+    "Funnel": "S", "Measuring Cups": "S", "Measuring Spoons": "S",
+    "Coffee Mug": "S", "Beer Mug": "S", "Snack Box": "S", "Egg Tray": "S",
+    "Butter Dish": "S", "Salt Pepper Set": "S", "Oil Dispenser": "S",
+    "Vinegar Bottle": "S", "Soap Dispenser": "S", "Toothbrush Holder": "S",
+    "Soap Case": "S",
+    # Personal Care (phase 2)
+    "Handmade Soap": "S", "Liquid Soap": "S", "Baby Wash": "S",
+    "Face Scrub": "S", "Face Pack": "S", "Lip Scrub": "S", "Lip Liner": "S",
+    "Cotton Pads": "S", "Nail Polish Remover": "S", "Nail File": "S",
+    "Cuticle Oil": "S", "Hair Gel": "S", "Mustache Wax": "S",
+    "Shaving Gel": "S", "Shaving Foam": "S", "Razor Blade": "S",
+    "Disposable Razor": "S", "Electric Shaver": "L", "Body Wash": "S",
+    "Shower Gel": "S", "Loofah": "S", "Bath Sponge": "S",
+    "Pumice Stone": "S", "Foot Cream": "S", "Foot Scrub": "S",
+    "Hand Cream": "S", "Baby Massage Oil": "S", "Baby Lotion": "S",
+    "Baby Cream": "S", "Baby Rash Cream": "S", "Diaper Rash Cream": "S",
+    "Kids Toothpaste": "S", "Kids Toothbrush": "S", "Mouthwash": "S",
+    "Dental Floss": "S", "Tongue Cleaner": "S", "Tooth Powder": "S",
+    "Herbal Toothpaste": "S", "Neem Toothpaste": "S",
+    "Charcoal Toothpaste": "S", "Sensitive Toothpaste": "S",
+    "Whitening Toothpaste": "S", "Neem Face Wash": "S",
+    "Charcoal Face Wash": "S", "Aloe Face Wash": "S", "Turmeric Cream": "S",
+    "Kumkumadi Oil": "L", "Chandan Powder": "S", "Multani Mitti": "S",
+    "Besan Face Pack": "S", "Ubtan Powder": "S", "Body Spray": "S",
+    "Prickly Heat Powder": "S", "Antiseptic Cream": "S", "Burn Cream": "S",
+    "Itch Cream": "S", "Corn Caps": "S", "Cotton Roll": "S",
+    "Gauze Bandage": "S", "Crepe Bandage": "S", "Adhesive Tape": "S",
+    "Hydrogen Peroxide": "S", "Panty Liners": "S", "Maternity Pads": "S",
+    "Hot Water Bag": "S", "Ice Pack": "S", "BP Monitor": "L",
+    "Glucometer": "L", "Pulse Oximeter": "L", "ORS Powder": "S",
+    "Glucose Powder": "S", "Protein Powder": "L", "Triphala Powder": "S",
+    "Iron Tablets": "S", "Zinc Tablets": "S",
 }
 
 
@@ -934,13 +1441,78 @@ def _seed_generated_products(db):
     )
 
 
+def _seed_generated_products_phase2(db):
+    """500 more seed products (P501-P1000), deterministic: seeded
+    random.Random(1042) -- a SEPARATE rng from phase 1, so phase 1
+    (Random(42)) is untouched. The pool per category is the phase-1
+    leftovers (combos from _GEN_POOLS whose names are not in the DB
+    yet) plus every combo from _GEN_POOLS_EXTRA. Same rules as phase 1:
+    cost 65-85% of the selling price; stock mostly 5-200 with ~5% low
+    and ~2% out of stock; groceries/personal-care expiry 3-12 months
+    ahead, other categories keep 2027-12-31 like the hand-written
+    seed rows."""
+    rng = random.Random(1042)
+    existing = {r[0] for r in db.execute("SELECT p_name FROM products").fetchall()}
+    counts = [84, 84, 83, 83, 83, 83]  # 500 across the 6 categories
+    today = date.today()
+    rows = []
+    next_no = 501
+    for pool, extra, want in zip(_GEN_POOLS, _GEN_POOLS_EXTRA, counts):
+        combos = []
+        for src in (pool, extra):
+            for base, variants in src["bases"]:
+                for suffix in variants:
+                    if suffix.startswith("Pack of"):
+                        name = "%s (%s)" % (base, suffix)
+                    else:
+                        name = "%s %s" % (base, suffix)
+                    combos.append((name, _gen_mesure(src["cat_id"], suffix, src["mesure"]), base))
+        combos = [c for c in combos if c[0] not in existing]
+        if len(combos) < want:
+            raise RuntimeError(
+                "seed pool too small for %s (phase 2): %d combos, need %d"
+                % (pool["cat_name"], len(combos), want)
+            )
+        rng.shuffle(combos)
+        for name, mesure, base in combos[:want]:
+            tier = _GEN_TIERS.get(base, "S" if pool["cat_id"] == "CT03" else "M")
+            tlo, thi = _TIER_RANGES[pool["cat_id"]][tier]
+            ladder = [p for p in _PRICE_LADDER if tlo <= p <= thi]
+            sprice = rng.choice(ladder)
+            cost = round(sprice * rng.uniform(0.65, 0.85), 2)
+            roll = rng.random()
+            if roll < 0.05:
+                qty = rng.randint(1, 9)
+            elif roll < 0.07:
+                qty = 0
+            else:
+                qty = rng.randint(5, 200)
+            if pool["expiry"]:
+                expiry = (today + timedelta(days=rng.randint(*pool["expiry"]))).isoformat()
+            else:
+                expiry = "2027-12-31"
+            rows.append((
+                "P%03d" % next_no, name, pool["cat_id"], pool["cat_name"], qty,
+                mesure, cost, sprice, rng.choice(pool["suppliers"]), expiry,
+            ))
+            existing.add(name)
+            next_no += 1
+    db.executemany(
+        "INSERT INTO products (p_id, p_name, cat_id, cat_name, qty, mesure, price, sprice, supplier, expiry_date)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?)",
+        rows,
+    )
+
+
 def _seed(db):
     """Demo data -- the SAME rows as the static GitHub Pages demo
     (sales-inventory-demo/index.html), so the two demos agree, plus extra
     rows added Nov 2026 (more products, orders, suppliers, employees) --
     the Flask demo now carries a richer dataset than the static demo.
     Products: the first 29 are hand-written (P001-P029); _seed_generated_products
-    then adds P030-P500 deterministically (seeded Random(42)), for 500 total."""
+    then adds P030-P500 deterministically (seeded Random(42)), and
+    _seed_generated_products_phase2 adds P501-P1000 deterministically
+    (seeded Random(1042), phase-2 pools + phase-1 leftovers), for 1000 total."""
     if db.execute("SELECT COUNT(*) FROM products").fetchone()[0] > 0:
         return  # already seeded; never seed twice
     for m in ("Piece", "Kg", "Litre", "Packet", "Box"):
@@ -996,6 +1568,7 @@ def _seed(db):
             (p_id, p_name, cat_id, cat_name, qty, mesure, round(sprice * 0.8, 2), sprice, supplier, expiry_date),
         )
     _seed_generated_products(db)
+    _seed_generated_products_phase2(db)
     for s_id, s_name, s_add, s_pno, s_eid, s_cmpy in (
         ("S01", "Gupta Electronics", "Lucknow", "98765 43210", "", "Gupta Electronics"),
         ("S02", "Sharma Traders", "Kanpur", "98765 12345", "", "Sharma Traders"),
@@ -3074,8 +3647,11 @@ def delete_category(cat_id):
 # the Products, New Sale and Billing page bodies. Manual code entry always stays
 # available (CDN offline, no camera, permission denied). The camera stream
 # is stopped/released whenever the modal closes.
-# Lookup matches the product `code` field (p_id) -- there is no separate
-# barcode column in the schema; the on-screen JsBarcode encodes p_id.
+# Lookup matches p_id first, then the saved barcode, then the product
+# name. A GS1 scan also yields the batch expiry (AI 17), which prefills
+# Add Product. Modes: 'products' (stock form), 'orders' (select for the
+# order), 'billing' (add to cart), 'addproduct' (fill the Add Product
+# form in place, no navigation). The on-screen JsBarcode encodes p_id.
 # ---------------------------------------------------------------------------
 SCAN_SCRIPT = """
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
@@ -3085,6 +3661,7 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
   var modal = document.getElementById('scanModal');
   if (!modal) return;
   var mode = modal.getAttribute('data-scan-mode') || 'products';
+  var defaultMode = mode;
   var statusEl = document.getElementById('scanStatus');
   var resultEl = document.getElementById('scanResult');
   var manualInput = document.getElementById('scanManualCode');
@@ -3108,12 +3685,24 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
       .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
       .then(function (res) {
         if (res.status === 200 && res.body.found) { showFound(res.body); }
-        else { showNotFound(code); }
+        else { showNotFound(code, res.body); }
       })
       .catch(function () { setStatus('Server se jawab nahi mila — internet/server check karein, ya code manually type karein.', true); });
   }
   function showFound(p) {
     setStatus('Mil gaya: ' + p.name);
+    if (mode === 'addproduct') {
+      // Product already exists -- the Add form is NEVER filled with it
+      // (submitting would make a duplicate). Show the saved price +
+      // expiry and offer Edit instead.
+      resultEl.innerHTML =
+        '<div class="scan-found"><b>' + esc(p.name) + '</b> <span class="muted">(' + esc(p.code) + ')</span><br>' +
+        '<span>Ye product pehle se hai — dobara add mat karein.</span><br>' +
+        '<span>Price: ' + esc(p.price_display) + ' &nbsp;·&nbsp; Stock: <b>' + esc(p.stock) + '</b> ' + esc(p.unit || '') + '</span><br>' +
+        (p.expiry ? '<span class="muted">Expiry: ' + esc(p.expiry) + '</span><br>' : '') +
+        '<p style="margin:10px 0 0"><a class="btn btn-small" href="/products/edit/' + esc(p.code) + '">Edit Product</a></p></div>';
+      return;
+    }
     if (mode === 'orders') {
       var hid = document.getElementById('prodId');
       var sInput = document.getElementById('prodSearch');
@@ -3151,15 +3740,37 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
       '<button type="submit">Add Stock</button></form>' +
       '<p style="margin:10px 0 0"><a class="btn btn-small btn-ghost" href="/products/edit/' + esc(p.code) + '">View / Edit Product</a></p></div>';
   }
-  function showNotFound(code) {
+  function showNotFound(code, info) {
+    info = info || {};
+    var gtin = info.gtin || '';
+    var gs1Expiry = info.gs1_expiry || '';
+    // The code saved as barcode is the GTIN when a GS1 string was
+    // scanned, else the raw scanned code.
+    var addCode = gtin || code;
+    var addUrl = '/products?new_code=' + encodeURIComponent(addCode) +
+      (gs1Expiry ? '&new_expiry=' + encodeURIComponent(gs1Expiry) : '');
     setStatus('Product nahi mila: ' + code, true);
-    var addUrl = '/products?new_code=' + encodeURIComponent(code);
+    if (mode === 'addproduct') {
+      // Fill the Add Product form IN PLACE -- no navigation, the
+      // half-filled form stays as it is. Barcode first, then the OFF
+      // lookup fills the name and the GS1 expiry fills the expiry.
+      fillAddForm({ barcode: addCode, expiry: gs1Expiry });
+      var note = 'Barcode bhar diya: <b>' + esc(addCode) + '</b>.';
+      if (gs1Expiry) { note += '<br>Expiry scan se mili: <b>' + esc(gs1Expiry) + '</b>.'; }
+      note += '<br><button type="button" class="btn btn-small" id="scanOffBtn">Online se dhoondho</button> ' +
+        '<span class="muted">Naam online se bharega — ya khud type karein.</span>' +
+        '<div id="scanOffResult" style="margin-top:10px"></div>';
+      resultEl.innerHTML = '<div class="scan-notfound">' + note + '</div>';
+      var offBtn = document.getElementById('scanOffBtn');
+      if (offBtn) { offBtn.addEventListener('click', function () { lookupOnlineAdd(code, gtin, gs1Expiry); }); }
+      return;
+    }
     resultEl.innerHTML = '<div class="scan-notfound">Code <b>' + esc(code) + '</b> ka koi product nahi mila.<br><br>' +
       '<button type="button" class="btn btn-small" id="scanOffBtn">Online se dhoondho</button> ' +
-      '<a class="btn btn-small" href="' + addUrl + '">+ Add Product (code pehle se bhara hoga)</a>' +
+      '<a class="btn btn-small" href="' + addUrl + '">+ Add Product (barcode pehle se bhara hoga)</a>' +
       '<div id="scanOffResult" style="margin-top:10px"></div></div>';
-    var offBtn = document.getElementById('scanOffBtn');
-    if (offBtn) { offBtn.addEventListener('click', function () { lookupOnline(code); }); }
+    var offBtn2 = document.getElementById('scanOffBtn');
+    if (offBtn2) { offBtn2.addEventListener('click', function () { lookupOnline(code, gtin, gs1Expiry); }); }
     if (mode === 'orders') {
       var note = document.getElementById('scanOrderNote');
       if (note) { note.innerHTML = 'Product nahi mila: <b>' + esc(code) + '</b> — <a href="' + addUrl + '">Add Product</a> se pehle jodein.'; }
@@ -3169,16 +3780,75 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
       if (bnote) { bnote.innerHTML = 'Product nahi mila: <b>' + esc(code) + '</b> — <a href="' + addUrl + '">Add Product</a> se pehle jodein.'; }
     }
   }
-  function lookupOnline(code) {
+  function fillAddForm(vals) {
+    // Writes into the Add Product form on the Products page. Only
+    // non-empty values are written (an empty value never clears what
+    // the user typed); a scanned value replaces what is there. Price
+    // is NEVER auto-filled for a new barcode: no source has it (OFF
+    // has no price; a plain EAN has none). If the barcode was in the
+    // DB, by-code would have found the product instead -- see
+    // showFound 'addproduct'.
+    function set(name, value) {
+      if (value == null || value === '') return;
+      var el = document.querySelector('input[name="' + name + '"]');
+      if (el) { el.value = value; }
+    }
+    set('barcode', vals.barcode);
+    set('p_name', vals.name);
+    set('expiry_date', vals.expiry);
+  }
+  function lookupOnlineAdd(code, gtin, gs1Expiry) {
     var box = document.getElementById('scanOffResult');
     if (!box) return;
+    // OFF needs a plain GTIN/EAN, not the whole GS1 element string.
+    var offCode = gtin || code;
     box.innerHTML = '<span class="muted">Online dhoondh rahe hain...</span>';
-    fetch('/api/product/openfoodfacts?code=' + encodeURIComponent(code))
+    fetch('/api/product/openfoodfacts?code=' + encodeURIComponent(offCode))
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+      .then(function (res) {
+        if (!(res.status === 200 && res.body.found)) {
+          box.innerHTML = '<span class="scan-error">Online bhi nahi mila — naam manually type karke Add Product se jodein.</span>';
+          return;
+        }
+        var p = res.body;
+        // The OFF name may already exist in the shop (added earlier
+        // without a barcode) -- offer Edit instead of a duplicate.
+        fetch('/api/product/by-code?code=' + encodeURIComponent(p.name))
+          .then(function (r) { return r.json(); })
+          .then(function (bj) {
+            if (bj && bj.found) {
+              box.innerHTML = '<div class="scan-found"><b>' + esc(bj.name) + '</b> <span class="muted">(' + esc(bj.code) + ')</span><br>' +
+                '<span>Is naam ka product pehle se hai — barcode usi se jodne ke liye Edit karein.</span><br>' +
+                '<span>Price: ' + esc(bj.price_display || '') + '</span>' +
+                '<p style="margin:10px 0 0"><a class="btn btn-small" href="/products/edit/' + esc(bj.code) + '">Edit Product</a></p></div>';
+              return;
+            }
+            fillAddForm({ name: p.name });
+            var img = p.image ? '<img src="' + esc(p.image) + '" alt="" style="max-width:120px;max-height:120px;border-radius:8px;display:block;margin-bottom:6px">' : '';
+            box.innerHTML = '<div class="scan-found">' + img + '<b>' + esc(p.name) + '</b>' +
+              (p.brand ? '<br><span class="muted">' + esc(p.brand) + '</span>' : '') +
+              '<br><span class="muted">Naam form mein bhar diya — price pehli baar khud bharein, phir save ho jayega.</span></div>';
+          })
+          .catch(function () {
+            fillAddForm({ name: p.name });
+            box.innerHTML = '<div class="scan-found"><b>' + esc(p.name) + '</b><br><span class="muted">Naam form mein bhar diya.</span></div>';
+          });
+      })
+      .catch(function () { box.innerHTML = '<span class="scan-error">Online lookup nahi ho paya (internet check karein) — naam manually type karke Add Product se jodein.</span>'; });
+  }
+  function lookupOnline(code, gtin, gs1Expiry) {
+    var box = document.getElementById('scanOffResult');
+    if (!box) return;
+    // OFF needs a plain GTIN/EAN, not the whole GS1 element string.
+    var offCode = gtin || code;
+    box.innerHTML = '<span class="muted">Online dhoondh rahe hain...</span>';
+    fetch('/api/product/openfoodfacts?code=' + encodeURIComponent(offCode))
       .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
       .then(function (res) {
         if (res.status === 200 && res.body.found) {
           var p = res.body;
-          var prefill = '/products?new_code=' + encodeURIComponent(code) + '&new_name=' + encodeURIComponent(p.name);
+          var prefill = '/products?new_code=' + encodeURIComponent(offCode) + '&new_name=' + encodeURIComponent(p.name) +
+            (gs1Expiry ? '&new_expiry=' + encodeURIComponent(gs1Expiry) : '');
           var img = p.image ? '<img src="' + esc(p.image) + '" alt="" style="max-width:120px;max-height:120px;border-radius:8px;display:block;margin-bottom:6px">' : '';
           box.innerHTML = '<div class="scan-found">' + img + '<b>' + esc(p.name) + '</b>' +
             (p.brand ? '<br><span class="muted">' + esc(p.brand) + '</span>' : '') +
@@ -3238,6 +3908,9 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
   }
   document.querySelectorAll('[data-scan-open]').forEach(function (btn) {
     btn.addEventListener('click', function () {
+      // A button may ask for its own mode (the Add Product form's
+      // Scan button uses 'addproduct'); otherwise the page default.
+      mode = btn.getAttribute('data-scan-mode') || defaultMode;
       modal.classList.add('open');
       startScanner();
     });
@@ -3308,8 +3981,8 @@ PIN_SCRIPT = """
 
 
 def scan_ui(mode, suppliers_json="[]"):
-    """Scanner modal + scripts for one page (mode 'products', 'orders'
-    or 'billing').
+    """Scanner modal + scripts for one page (mode 'products', 'orders',
+    'billing' or 'addproduct').
 
     Included ONLY in the Products, New Sale and Billing page bodies.
     """
@@ -3353,6 +4026,10 @@ def products():
         supplier = request.form.get("supplier", "").strip() or None
         p_desc = request.form.get("p_desc", "").strip() or None
         expiry_date = request.form.get("expiry_date", "").strip() or None
+        # Real-world barcode (EAN/GTIN) scanned off the product. Saved
+        # with the product so the next scan of this barcode fills name +
+        # price + expiry from the DB -- one barcode, one product.
+        barcode = request.form.get("barcode", "").strip() or None
         custom_code = request.form.get("p_id", "").strip()
         if custom_code and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9\-]{0,31}", custom_code):
             flash("Product code may only use letters, digits and dashes (max 32).", "error")
@@ -3369,18 +4046,25 @@ def products():
             flash("Choose a valid category.", "error")
             return redirect(url_for("products"))
         if custom_code:
-            # Scanned / typed code (e.g. a real barcode value) -- keep it
-            # as the product code so the scanner finds it later.
+            # Manual product code -- blank means an auto P-number. A
+            # scanned real-world barcode goes in the Barcode field, not
+            # here, so an existing product can keep its code and still
+            # be found by its barcode.
             if db.execute("SELECT 1 FROM products WHERE p_id=?", (custom_code,)).fetchone():
                 flash("Product code %s already exists." % custom_code, "error")
                 return redirect(url_for("products"))
             p_id = custom_code
         else:
             p_id = _next_id(db, "products", "p_id", "P", 3)
+        if barcode and db.execute(
+            "SELECT 1 FROM products WHERE barcode=?", (barcode,)
+        ).fetchone():
+            flash("Barcode %s is already saved on another product." % barcode, "error")
+            return redirect(url_for("products"))
         db.execute(
-            "INSERT INTO products (p_id, p_name, cat_id, cat_name, qty, mesure, price, sprice, p_desc, supplier, expiry_date)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (p_id, name, cat_id, cat["cat_name"], qty, mesure, price, sprice, p_desc, supplier, expiry_date),
+            "INSERT INTO products (p_id, p_name, cat_id, cat_name, qty, mesure, price, sprice, p_desc, supplier, expiry_date, barcode)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (p_id, name, cat_id, cat["cat_name"], qty, mesure, price, sprice, p_desc, supplier, expiry_date, barcode),
         )
         db.commit()
         log_activity(db, "product", "Added product %s (%s), stock %d" % (name, p_id, qty))
@@ -3392,15 +4076,23 @@ def products():
     cat_filter = request.args.get("cat", "").strip()
     new_code = request.args.get("new_code", "").strip()
     new_name = request.args.get("new_name", "").strip()
+    # Expiry prefilled from a GS1 scan (AI 17). Only a real YYYY-MM-DD
+    # date is accepted; anything else is ignored (field stays blank).
+    new_expiry = request.args.get("new_expiry", "").strip()
+    try:
+        date.fromisoformat(new_expiry)
+    except ValueError:
+        new_expiry = ""
     new_code_notice = (
-        '<p class="hint">Code <b>%s</b> ka product nahi mila — neeche naya product jodein, code pehle se bhara hai.</p>' % _esc(new_code)
+        '<p class="hint">Barcode <b>%s</b> ka product nahi mila — neeche naya product jodein, barcode pehle se bhara hai%s.</p>'
+        % (_esc(new_code), " aur expiry bhi scan se bhari hai" if new_expiry else "")
         if new_code else ""
     )
     sql = "SELECT * FROM products WHERE 1=1"
     params = []
     if q:
-        sql += " AND (p_name LIKE ? OR p_id LIKE ?)"
-        params += ["%" + q + "%", "%" + q + "%"]
+        sql += " AND (p_name LIKE ? OR p_id LIKE ? OR barcode LIKE ?)"
+        params += ["%" + q + "%", "%" + q + "%", "%" + q + "%"]
     if cat_filter:
         sql += " AND cat_id=?"
         params.append(cat_filter)
@@ -3441,6 +4133,7 @@ def products():
                 ["Stock", "%d %s" % (r["qty"], r["mesure"] or "")],
                 ["Supplier", r["supplier"] or "-"],
                 ["Expiry", _fmt_date(r["expiry_date"]) if r["expiry_date"] else "-"],
+                ["Barcode", r["barcode"] or "-"],
             ],
             "links": [["/products/edit/%s" % r["p_id"], "Edit Product"]],
         }))
@@ -3494,13 +4187,14 @@ def products():
   <form method="post" action="/products"><div class="form-grid">
     <div class="field"><label>Product Name</label><input name="p_name" value="%s" placeholder="e.g. Ceiling Fan" required></div>
     <div class="field"><label>Product Code (optional)</label><input name="p_id" value="%s" placeholder="Blank = auto code"></div>
+    <div class="field"><label>Barcode (EAN / GTIN, optional)</label><div style="display:flex;gap:8px"><input name="barcode" value="%s" placeholder="Scan kiya hua barcode" style="flex:1;min-width:0"><button type="button" class="btn btn-small" data-scan-open data-scan-mode="addproduct">Scan</button></div></div>
     <div class="field"><label>Category</label><select name="cat_id">%s</select></div>
     %s
     <div class="field"><label>Selling Price (&#8377;)</label><input name="sprice" type="number" step="0.01" min="0" placeholder="1499" required></div>
     <div class="field"><label>Opening Stock</label><input name="qty" type="number" min="0" value="0"></div>
     <div class="field"><label>Unit</label><select name="mesure">%s</select></div>
     <div class="field"><label>Supplier</label><select name="supplier">%s</select></div>
-    <div class="field"><label>Expiry Date</label><input name="expiry_date" type="date"></div>
+    <div class="field"><label>Expiry Date</label><input name="expiry_date" type="date" value="%s"></div>
     <div class="field"><label>Description</label><input name="p_desc" placeholder="Optional"></div>
   </div><button type="submit">Add Product</button></form>
 </div>
@@ -3513,11 +4207,13 @@ def products():
         body_rows if body_rows else "<tr><td colspan='11' class='muted'>No products match.</td></tr>",
         new_code_notice,
         _esc(new_name),
+        "",
         _esc(new_code),
         _options(cats, "cat_id", "cat_name"),
         cost_field,
         _options(mesures, "mesure_name", "mesure_name"),
         _options(suppliers, "s_name", "s_name"),
+        _esc(new_expiry),
         scan_ui("products", json.dumps([s["s_name"] for s in suppliers])),
     )
     return page("Products", body, active="products")
@@ -3583,6 +4279,7 @@ def edit_product(p_id):
         supplier = request.form.get("supplier", "").strip() or None
         p_desc = request.form.get("p_desc", "").strip() or None
         expiry_date = request.form.get("expiry_date", "").strip() or None
+        barcode = request.form.get("barcode", "").strip() or None
         if not can_see_cost():
             # Staff cannot change the cost price -- keep the stored value.
             price = row["price"]
@@ -3593,9 +4290,14 @@ def edit_product(p_id):
         if cat is None:
             flash("Choose a valid category.", "error")
             return redirect(url_for("edit_product", p_id=p_id))
+        if barcode and db.execute(
+            "SELECT 1 FROM products WHERE barcode=? AND p_id<>?", (barcode, p_id)
+        ).fetchone():
+            flash("Barcode %s is already saved on another product." % barcode, "error")
+            return redirect(url_for("edit_product", p_id=p_id))
         db.execute(
-            "UPDATE products SET p_name=?, cat_id=?, cat_name=?, qty=?, mesure=?, price=?, sprice=?, p_desc=?, supplier=?, expiry_date=? WHERE p_id=?",
-            (name, cat_id, cat["cat_name"], qty, mesure, price, sprice, p_desc, supplier, expiry_date, p_id),
+            "UPDATE products SET p_name=?, cat_id=?, cat_name=?, qty=?, mesure=?, price=?, sprice=?, p_desc=?, supplier=?, expiry_date=?, barcode=? WHERE p_id=?",
+            (name, cat_id, cat["cat_name"], qty, mesure, price, sprice, p_desc, supplier, expiry_date, barcode, p_id),
         )
         db.commit()
         log_activity(db, "product", "Updated product %s (%s)" % (p_id, name))
@@ -3617,6 +4319,7 @@ def edit_product(p_id):
 <p class="hint">Update the product details.</p>
 <div class="panel"><form method="post"><div class="form-grid">
   <div class="field"><label>Product Name</label><input name="p_name" value="%s" required></div>
+  <div class="field"><label>Barcode (EAN / GTIN)</label><input name="barcode" value="%s" placeholder="Scan kiya hua barcode"></div>
   <div class="field"><label>Category</label><select name="cat_id">%s</select></div>
   %s
   <div class="field"><label>Selling Price (&#8377;)</label><input name="sprice" type="number" step="0.01" min="0" value="%s" required></div>
@@ -3630,6 +4333,7 @@ def edit_product(p_id):
 """ % (
         _esc(p_id),
         _esc(row["p_name"]),
+        _esc(row["barcode"] or ""),
         _options(cats, "cat_id", "cat_name", row["cat_id"]),
         cost_field,
         _esc(row["sprice"]),
@@ -3935,7 +4639,7 @@ def orders():
             )
         )
     # Product autocomplete data: id + name + stock as JSON for the
-    # client-side filter (500 items is fine). Embedded via __PROD_JSON__
+    # client-side filter (1000 items is fine). Embedded via __PROD_JSON__
     # after %-formatting so a '%' in a product name cannot break it.
     prod_json = json.dumps([
         {"id": p["p_id"], "name": p["p_name"], "stock": p["qty"]}
@@ -5260,22 +5964,109 @@ def delete_expense(eid):
 # ---------------------------------------------------------------------------
 # Enterprise routes - Stock Audit (feature 8)
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# GS1 element strings (GS1-128 / DataMatrix). A plain EAN-13/UPC barcode
+# carries NO price and NO expiry -- it is only the product's identity.
+# Price is set by the shop, expiry belongs to the batch, not the barcode.
+# Only a GS1 code with Application Identifier (17) carries an expiry
+# date (YYMMDD), and only AI (01) carries the GTIN. The scanner returns
+# the raw decoded text, so parse it here: "(01)0890...(17)251231..." or
+# the FNC1-separated raw form "010890...17251231...". A plain 8-14 digit
+# barcode never matches: the parenthesised form needs a literal "(17)",
+# and the raw form needs a GS1 marker (FNC1 \x1d or a 24+ char string).
+# ---------------------------------------------------------------------------
+_GS1_AI01_PAREN = re.compile(r"\(01\)(\d{14})")
+_GS1_AI17_PAREN = re.compile(r"\(17\)(\d{6})")
+
+
+def _gs1_date(yymmdd):
+    """GS1 YYMMDD -> ISO date. Day 00 means the last day of the month.
+    Returns None for impossible dates."""
+    try:
+        year = 2000 + int(yymmdd[0:2])
+        month = int(yymmdd[2:4])
+        day = int(yymmdd[4:6])
+        if day == 0:
+            nxt = date(year + (1 if month == 12 else 0), month % 12 + 1, 1)
+            return (nxt - timedelta(days=1)).isoformat()
+        return date(year, month, day).isoformat()
+    except (ValueError, IndexError):
+        return None
+
+
+def parse_gs1(code):
+    """Parse a scanned string for GS1 data. Returns {"gtin": 14 digits
+    or None, "expiry": ISO date or None}. Never raises; a plain barcode
+    returns both None (there is no expiry to read)."""
+    if not code:
+        return {"gtin": None, "expiry": None}
+    s = code.strip()
+    # Strip a symbology identifier (]C1 GS1-128, ]d2 DataMatrix, ...).
+    s = re.sub(r"^\][A-Za-z][0-9]", "", s)
+    gtin = expiry = None
+    m = _GS1_AI01_PAREN.search(s)
+    if m:
+        gtin = m.group(1)
+    m = _GS1_AI17_PAREN.search(s)
+    if m:
+        expiry = _gs1_date(m.group(1))
+    if gtin is None and expiry is None and ("\x1d" in s or len(s) >= 24):
+        # Raw FNC1 form: 01<14-digit GTIN>17<YYMMDD>...
+        m = re.match(r"01(\d{14})", s)
+        if m:
+            gtin = m.group(1)
+        m = re.search(r"17(\d{6})", s)
+        if m:
+            expiry = _gs1_date(m.group(1))
+    return {"gtin": gtin, "expiry": expiry}
+
+
+def _barcode_candidates(code):
+    """GTIN forms to try for one scanned code. A GTIN-14 with a leading
+    0 is the same product as its GTIN-13 (and vice versa): a shop may
+    save the EAN-13 off the pack while a GS1-128 scan yields the
+    14-digit GTIN, so both forms must match."""
+    cands = [code]
+    if len(code) == 14 and code.startswith("0") and code.isdigit():
+        cands.append(code[1:])
+    elif len(code) == 13 and code.isdigit():
+        cands.append("0" + code)
+    return cands
+
+
 @app.route("/api/product/by-code")
 @login_required
 def product_by_code():
-    """Product lookup by code (p_id, case-insensitive) with a p_name
-    fallback. Serves both the camera scanner (flat fields) and the stock
-    audit (nested "product"). Cost price is admin-only, like everywhere
-    else -- staff never see it."""
+    """Product lookup by a scanned code. Matches, in order: the product
+    code (p_id, case-insensitive), the saved real-world barcode, then
+    the product name. A GS1 element string is parsed first: AI (01)
+    gives the GTIN used for the barcode match, AI (17) gives the batch
+    expiry (gs1_expiry) -- a plain EAN has neither. Serves both the
+    camera scanner (flat fields) and the stock audit (nested "product").
+    Cost price is admin-only, like everywhere else -- staff never see
+    it. The expiry of a found product comes from the DB; gs1_expiry is
+    the expiry read off THIS scanned code, used to prefill Add Product
+    for a product not in the DB yet."""
     code = request.args.get("code", "").strip()
     if not code:
         return jsonify({"found": False, "error": "code missing"}), 400
+    gs1 = parse_gs1(code)
+    lookup_code = gs1["gtin"] or code
     db = get_db()
-    row = db.execute("SELECT * FROM products WHERE UPPER(p_id)=UPPER(?)", (code,)).fetchone()
+    # GTIN-14 with a leading 0 is the same product as its GTIN-13
+    # (and vice versa) -- try both forms for the p_id/barcode match.
+    row = None
+    for cand in _barcode_candidates(lookup_code):
+        row = db.execute("SELECT * FROM products WHERE UPPER(p_id)=UPPER(?)", (cand,)).fetchone()
+        if row is None:
+            row = db.execute("SELECT * FROM products WHERE barcode=?", (cand,)).fetchone()
+        if row is not None:
+            break
     if row is None:
         row = db.execute("SELECT * FROM products WHERE p_name=?", (code,)).fetchone()
     if row is None:
-        return jsonify({"found": False, "code": code}), 404
+        return jsonify({"found": False, "code": code, "gtin": gs1["gtin"],
+                        "gs1_expiry": gs1["expiry"]}), 404
     product = {"name": row["p_name"], "code": row["p_id"], "price": row["sprice"], "stock": row["qty"]}
     if can_see_cost():
         product["cost"] = row["price"]
@@ -5290,6 +6081,8 @@ def product_by_code():
         "price_display": _rs(row["sprice"]),
         "supplier": row["supplier"],
         "expiry": row["expiry_date"],
+        "barcode": row["barcode"],
+        "gs1_expiry": gs1["expiry"],
         "product": product,
     })
 

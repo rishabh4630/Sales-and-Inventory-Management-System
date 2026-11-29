@@ -18,7 +18,7 @@ from unittest import mock
 
 WORK = tempfile.mkdtemp(prefix="pin-test-")
 shutil.copy(
-    os.path.expanduser("~/workspace/sales-pincode/app.py"),
+    os.path.expanduser("~/workspace/sales-products1000/app.py"),
     os.path.join(WORK, "app.py"),
 )
 sys.path.insert(
@@ -320,7 +320,7 @@ class PinRouteTests(unittest.TestCase):
         # 58 @app.route decorators (57 in the OFF base + 1 new pincode
         # route) + Flask's automatic static route = 59 url_map rules.
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 59)
+        self.assertEqual(len(rules), 60)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 """Regression suite -- recreated after the original 172-test files were
 lost when /tmp vanished (29 Nov). Covers the same areas the original
 suites covered: route inventory, login forms, auth gates, page smoke
-tests, 500-product seed, scanner by-code, UPI settings, returns,
+tests, 1000-product seed, scanner by-code, UPI settings, returns,
 expenses, GST report, Hindi toggle, sales estimate, stock audit, PWA,
 invoice PDF, customers (new), and old-DB migration.
 
@@ -19,7 +19,7 @@ import time
 import unittest
 
 WORK = tempfile.mkdtemp(prefix="regr-test-")
-APP_SRC = os.path.expanduser("~/workspace/sales-openfoodfacts/app.py")
+APP_SRC = os.path.expanduser("~/workspace/sales-products1000/app.py")
 shutil.copy(APP_SRC, os.path.join(WORK, "app.py"))
 sys.path.insert(
     0, os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web")
@@ -84,9 +84,9 @@ def first_orderno():
 
 
 class RouteInventoryTests(unittest.TestCase):
-    def test_route_count_58(self):
+    def test_route_count_60(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 58)
+        self.assertEqual(len(rules), 60)
 
     def test_no_duplicate_rules(self):
         seen = set()
@@ -222,20 +222,20 @@ class PageSmokeTests(unittest.TestCase):
 
     def test_dashboard_kpis(self):
         h = self.c.get("/").get_data(as_text=True)
-        for marker in ["500", "Total Revenue", "Low Stock"]:
+        for marker in ["1000 products", "Total Revenue", "Low Stock"]:
             self.assertIn(marker, h, marker)
 
 
 class SeedTests(unittest.TestCase):
-    def test_500_products(self):
+    def test_1000_products(self):
         db = _db()
         n = db.execute("SELECT COUNT(*) FROM products").fetchone()[0]
-        self.assertEqual(n, 500)
+        self.assertEqual(n, 1000)
         codes = [r[0] for r in db.execute("SELECT p_id FROM products")]
-        self.assertEqual(len(set(codes)), 500)
+        self.assertEqual(len(set(codes)), 1000)
         self.assertIn("P001", codes)
         self.assertIn("P029", codes)
-        self.assertIn("P500", codes)
+        self.assertIn("P1000", codes)
         bad = db.execute(
             "SELECT COUNT(*) FROM products WHERE price >= sprice"
         ).fetchone()[0]
@@ -244,8 +244,8 @@ class SeedTests(unittest.TestCase):
         low = db.execute(
             "SELECT COUNT(*) FROM products WHERE qty > 0 AND qty < 10"
         ).fetchone()[0]
-        self.assertEqual(out, 8)
-        self.assertEqual(low, 37)
+        self.assertEqual(out, 18)
+        self.assertEqual(low, 76)
         db.close()
 
 
@@ -319,8 +319,8 @@ class AutocompleteTests(unittest.TestCase):
     def test_no_plain_product_dropdown(self):
         self.assertNotIn('<select name="p_id"', self.html)
 
-    def test_embedded_json_500_items(self):
-        self.assertEqual(len(self.prods), 500)
+    def test_embedded_json_1000_items(self):
+        self.assertEqual(len(self.prods), 1000)
         by_id = {p["id"]: p for p in self.prods}
         self.assertEqual(by_id["P001"]["name"], "LED Bulb 9W")
         self.assertEqual(by_id["P001"]["stock"], 45)
