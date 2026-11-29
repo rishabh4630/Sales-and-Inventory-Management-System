@@ -3196,6 +3196,52 @@ window.__scanSuppliers = __SUPPLIERS_JSON__;
 """
 
 
+# ---------------------------------------------------------------------------
+# PIN-code lookup (India Post, free, no key) -- auto-fill city/state from a
+# 6-digit PIN. One small script, included on the Orders, Customers and
+# Suppliers pages; bind() no-ops on a page that lacks a given field triple.
+# The PIN input has no `name`, so nothing extra is submitted; manual
+# typing of the address keeps working exactly as before.
+# ---------------------------------------------------------------------------
+PIN_SCRIPT = """
+<script>
+(function () {
+  function bind(pinId, addrId, msgId) {
+    var pin = document.getElementById(pinId);
+    var addr = document.getElementById(addrId);
+    var msg = document.getElementById(msgId);
+    if (!pin || !addr) return;
+    pin.addEventListener('input', function () {
+      var v = pin.value.replace(/\\D/g, '').slice(0, 6);
+      if (pin.value !== v) pin.value = v;
+      if (v.length !== 6) { if (msg) msg.textContent = ''; return; }
+      if (msg) msg.textContent = 'PIN dhoondh rahe hain…';
+      fetch('/api/pincode/' + v)
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (j && j.found) {
+            var place = j.city + ', ' + j.state;
+            var cur = addr.value.trim();
+            if (!cur) { addr.value = place; }
+            else if (cur.indexOf(place) === -1) { addr.value = cur + ', ' + place; }
+            if (msg) msg.textContent = 'Mil gaya: ' + place;
+          } else if (msg) {
+            msg.textContent = 'Is PIN par koi jagah nahi mili — address khud type karein.';
+          }
+        })
+        .catch(function () {
+          if (msg) msg.textContent = 'PIN lookup nahi ho paya — address khud type karein.';
+        });
+    });
+  }
+  bind('pinCust', 'addrCust', 'pinCustMsg');
+  bind('pinOrder', 'addrOrder', 'pinOrderMsg');
+  bind('pinSupp', 'addrSupp', 'pinSuppMsg');
+})();
+</script>
+"""
+
+
 def scan_ui(mode, suppliers_json="[]"):
     """Scanner modal + scripts for one page (mode 'products' or 'orders').
 
@@ -3601,7 +3647,8 @@ def suppliers():
 <div class="panel">
   <form method="post" action="/suppliers"><div class="form-grid">
     <div class="field"><label>Supplier Name</label><input name="s_name" placeholder="e.g. Sharma Traders" required></div>
-    <div class="field"><label>Address / City</label><input name="s_add" placeholder="e.g. Kanpur"></div>
+    <div class="field"><label>PIN Code</label><input id="pinSupp" inputmode="numeric" maxlength="6" placeholder="e.g. 226001" autocomplete="off"><div id="pinSuppMsg" class="hint"></div></div>
+    <div class="field"><label>Address / City</label><input id="addrSupp" name="s_add" placeholder="e.g. Kanpur"></div>
     <div class="field"><label>Phone</label><input name="s_pno" placeholder="98765 43210"></div>
     <div class="field"><label>Email</label><input name="s_eid" type="email" placeholder="you@example.com"></div>
     <div class="field"><label>Company</label><input name="s_cmpy" placeholder="Defaults to supplier name"></div>
@@ -3609,6 +3656,7 @@ def suppliers():
 </div>
 <div class="panel"><table><tr><th>ID</th><th>Supplier</th><th>Address</th><th>Phone</th><th>Email</th><th>Company</th><th>Products</th><th></th></tr>%s</table></div>
 """ % (body_rows if body_rows else "<tr><td colspan='8' class='muted'>No suppliers yet.</td></tr>")
+    body += PIN_SCRIPT
     return page("Suppliers", body, active="suppliers")
 
 
@@ -3842,7 +3890,8 @@ def orders():
 <div class="panel"><h3>New Customer Order</h3>
   <form method="post" action="/orders"><div class="form-grid">
     <div class="field"><label>Customer Name</label><input name="c_name" list="customerList" placeholder="e.g. Rahul Verma" required></div>
-    <div class="field"><label>Address</label><input name="address" placeholder="e.g. Aliganj, Lucknow"></div>
+    <div class="field"><label>PIN Code</label><input id="pinOrder" inputmode="numeric" maxlength="6" placeholder="e.g. 226001" autocomplete="off"><div id="pinOrderMsg" class="hint"></div></div>
+    <div class="field"><label>Address</label><input id="addrOrder" name="address" placeholder="e.g. Aliganj, Lucknow"></div>
     <div class="field"><label>Phone</label><input name="phone_no" placeholder="98765 43210"></div>
     <div class="field prod-field"><label>Product</label><input id="prodSearch" placeholder="Search product by name or code…" autocomplete="off"><input type="hidden" name="p_id" id="prodId" value=""><div id="prodSuggest" class="prod-suggest" style="display:none"></div><div id="prodHint" class="hint"></div></div>
     <div class="field"><label>Scan Barcode</label><div><button type="button" class="btn btn-small" data-scan-open>Scan Barcode</button></div><div id="scanOrderNote" class="hint"></div></div>
@@ -3920,6 +3969,7 @@ def orders():
 %s
 """ % (cust_opts, body_rows if body_rows else "<tr><td colspan='11' class='muted'>No orders yet.</td></tr>", scan_ui("orders"))
     body = body.replace("__PROD_JSON__", prod_json)
+    body += PIN_SCRIPT
     return page("Customer Orders", body, active="orders")
 
 
@@ -4908,6 +4958,53 @@ def product_openfoodfacts():
     return jsonify({"found": True, "code": code, **result})
 
 
+PIN_API_URL = "https://api.postalpincode.in/pincode/%s"
+PIN_USER_AGENT = "SalesInventory/1.0 (shop pincode lookup)"
+
+
+def pincode_lookup(pin):
+    """Look a 6-digit Indian PIN up on the free India Post API.
+    Returns {city, district, state} (city = first PostOffice's
+    District) or None when not found / unreachable. Never raises."""
+    url = PIN_API_URL % urllib.parse.quote(pin, safe="")
+    req = urllib.request.Request(url, headers={"User-Agent": PIN_USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            if resp.status != 200:
+                return None
+            data = json.loads(resp.read(2_000_000).decode("utf-8", "replace"))
+    except Exception:
+        return None
+    if not isinstance(data, list) or not data:
+        return None
+    first = data[0]
+    if not isinstance(first, dict) or first.get("Status") != "Success":
+        return None
+    offices = first.get("PostOffice") or []
+    if not offices or not isinstance(offices[0], dict):
+        return None
+    po = offices[0]
+    district = (po.get("District") or "").strip()
+    state = (po.get("State") or "").strip()
+    if not district or not state:
+        return None
+    return {"city": district, "district": district, "state": state}
+
+
+@app.route("/api/pincode/<pincode>")
+@login_required
+def pincode_lookup_route(pincode):
+    """Free India Post PIN lookup: exactly 6 digits, else 400.
+    {found: true, city, district, state} or {found: false}."""
+    pin = (pincode or "").strip()
+    if not re.fullmatch(r"\d{6}", pin):
+        return jsonify({"found": False, "error": "invalid pincode"}), 400
+    result = pincode_lookup(pin)
+    if result is None:
+        return jsonify({"found": False, "pincode": pin})
+    return jsonify({"found": True, "pincode": pin, **result})
+
+
 def _audit_save_counts(db, aid):
     """Persist the counted quantities posted from the counting page.
     system_qty is snapshotted from the products table on the FIRST
@@ -5266,7 +5363,8 @@ __PAYS__
     <input type="hidden" name="form_kind" value="add_customer">
     <div class="field"><label>Customer Name</label><input name="cust_name" placeholder="e.g. Ramesh Kumar" required></div>
     <div class="field"><label>Phone</label><input name="phone" placeholder="e.g. 9876543210"></div>
-    <div class="field"><label>Address</label><input name="address" placeholder="Optional"></div>
+    <div class="field"><label>PIN Code</label><input id="pinCust" inputmode="numeric" maxlength="6" placeholder="e.g. 226001" autocomplete="off"><div id="pinCustMsg" class="hint"></div></div>
+    <div class="field"><label>Address</label><input id="addrCust" name="address" placeholder="Optional"></div>
   </div><button type="submit">Add Customer</button></form>
 </div>
 <div class="panel"><h3>Record a Payment</h3>
@@ -5282,6 +5380,7 @@ __PAYS__
 __SECTIONS__
 """ .replace("__OPTS__", "".join('<option>%s</option>' % _esc(n[0]) for n in names)) \
         .replace("__TODAY__", _today()).replace("__SECTIONS__", sections if sections else "<p class='muted'>No customers yet.</p>")
+    body += PIN_SCRIPT
     return page("Customers", body, active="customers")
 
 
