@@ -59,9 +59,9 @@ class FakeResp:
 def admin_client():
     db = sqlite3.connect(os.path.join(WORK, "inventory.db"))
     db.execute(
-        "INSERT INTO users (name, email, firebase_uid, role, created_on)"
-        " VALUES (?,?,?,?,?)",
-        ("Test Admin", "admin@test.local", "uid-admin", "admin", "2026-11-29"),
+        "INSERT INTO users (name, email, role, created_on)"
+        " VALUES (?,?,?,?)",
+        ("Test Admin", "admin@test.local", "admin", "2026-11-29"),
     )
     db.commit()
     uid = db.execute(
@@ -203,11 +203,11 @@ class OffRouteTests(unittest.TestCase):
                 self.assertEqual(r.status_code, 200, "code=%r" % good)
                 self.assertTrue(r.get_json()["found"])
 
-    def test_requires_login(self):
+    def test_open_without_login(self):
+        # No login since 1 Dec 2026: the lookup runs for anyone.
         anon = appmod.app.test_client()
         r = anon.get("/api/product/openfoodfacts?code=3017620422003")
-        self.assertEqual(r.status_code, 302)
-        self.assertIn("/login", r.headers["Location"])
+        self.assertEqual(r.status_code, 200)
 
     def test_frontend_products_page(self):
         h = self.c.get("/products").get_data(as_text=True)
@@ -235,7 +235,7 @@ class OffRouteTests(unittest.TestCase):
 
     def test_route_count(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 64)
+        self.assertEqual(len(rules), 61)
 
 
 if __name__ == "__main__":

@@ -46,9 +46,9 @@ def make_client(admin=True):
         for _attempt in range(120):
             try:
                 db.execute(
-                    "INSERT OR IGNORE INTO users (name, email, firebase_uid, role, created_on)"
-                    " VALUES (?,?,?,?,?)",
-                    ("Test Admin", "admin@test.local", "uid-admin", "admin", "2026-11-29"),
+                    "INSERT OR IGNORE INTO users (name, email, role, created_on)"
+                    " VALUES (?,?,?,?)",
+                    ("Test Admin", "admin@test.local", "admin", "2026-11-29"),
                 )
                 db.commit()
                 break
@@ -84,9 +84,9 @@ def first_orderno():
 
 
 class RouteInventoryTests(unittest.TestCase):
-    def test_route_count_64(self):
+    def test_route_count_61(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 64)
+        self.assertEqual(len(rules), 61)
 
     def test_no_duplicate_rules(self):
         seen = set()
@@ -100,7 +100,7 @@ class RouteInventoryTests(unittest.TestCase):
         for ep in [
             "home", "products", "categories", "suppliers", "employees",
             "orders", "supplier_orders", "purchase", "deliveries", "search",
-            "login", "logout", "auth_firebase", "invoices", "invoice_view",
+            "invoices", "invoice_view",
             "invoice_pdf", "reports", "gst_report", "customers", "backup",
             "activity", "notifications", "stock_history", "users",
             "product_by_code", "product_openfoodfacts", "audit_list",
@@ -113,34 +113,36 @@ class RouteInventoryTests(unittest.TestCase):
 
 
 class LoginTests(unittest.TestCase):
-    def test_login_page_two_firebase_forms(self):
-        h = appmod.app.test_client().get("/login").get_data(as_text=True)
-        # Three <form> elements: the two Firebase auth forms + the topbar
-        # search form from the always-visible navigation. Exactly two
-        # password fields proves there are still exactly two auth forms
-        # (no local/demo login form added).
-        self.assertEqual(h.lower().count("<form"), 3)
-        self.assertEqual(h.lower().count('type="password"'), 2)
-        self.assertIn("Create a Firebase account", h)
-        self.assertIn("Sign in with Firebase", h)
+    # No login at all since 1 Dec 2026: the old login/logout/auth
+    # routes are gone and every page is open.
+    def test_login_logout_auth_routes_gone(self):
+        c = appmod.app.test_client()
+        for path in ["/login", "/logout", "/auth/firebase"]:
+            self.assertEqual(c.get(path).status_code, 404, path)
 
-    def test_login_page_200(self):
-        self.assertEqual(appmod.app.test_client().get("/login").status_code, 200)
+    def test_homepage_200_anonymous(self):
+        c = appmod.app.test_client()
+        r = c.get("/")
+        self.assertEqual(r.status_code, 200)
+        h = r.get_data(as_text=True)
+        self.assertNotIn("Firebase", h)
+        self.assertNotIn("Sign In", h)
 
 
 class AuthTests(unittest.TestCase):
-    def test_unauthenticated_redirects_to_login(self):
+    def test_pages_open_without_login(self):
         anon = appmod.app.test_client()
         for path in ["/", "/products", "/invoices", "/reports/gst",
-                     "/audit", "/settings", "/customers", "/expenses"]:
+                     "/audit", "/settings", "/customers", "/expenses",
+                     "/billing", "/users", "/profile"]:
             r = anon.get(path)
-            self.assertEqual(r.status_code, 302, path)
-            self.assertIn("/login", r.headers["Location"], path)
+            self.assertEqual(r.status_code, 200, path)
+            self.assertNotIn("Firebase", r.get_data(as_text=True), path)
 
-    def test_openfoodfacts_requires_login(self):
+    def test_openfoodfacts_open(self):
         anon = appmod.app.test_client()
         r = anon.get("/api/product/openfoodfacts?code=3017620422003")
-        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r.status_code, 200)
 
 
 class NavigationTests(unittest.TestCase):
@@ -172,19 +174,19 @@ class NavigationTests(unittest.TestCase):
             c.get("/").get_data(as_text=True),
         )
 
-    def test_user_chip_and_signout_with_valid_user(self):
+    def test_user_chip_with_valid_user(self):
         c = make_client(admin=True)
         h = c.get("/products").get_data(as_text=True)
         self.assertIn('<div class="user-chip">', h)
         self.assertIn("Test Admin", h)
-        self.assertIn('<a class="signout"', h)
+        # No sign-out anywhere: there is no login, so no logout link.
+        self.assertNotIn('<a class="signout"', h)
 
-    def test_sidebar_links_still_gated_when_anonymous(self):
+    def test_sidebar_links_open_when_anonymous(self):
         anon = appmod.app.test_client()
         for path in ["/", "/products", "/orders", "/customers"]:
             r = anon.get(path)
-            self.assertEqual(r.status_code, 302, path)
-            self.assertIn("/login", r.headers["Location"], path)
+            self.assertEqual(r.status_code, 200, path)
 
 
 class PageSmokeTests(unittest.TestCase):

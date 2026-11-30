@@ -49,9 +49,9 @@ def make_client(admin=True):
         for _attempt in range(120):
             try:
                 db.execute(
-                    "INSERT OR IGNORE INTO users (name, email, firebase_uid, role, created_on)"
-                    " VALUES (?,?,?,?,?)",
-                    ("Test Admin", "admin@test.local", "uid-admin", "admin", "2026-11-29"),
+                    "INSERT OR IGNORE INTO users (name, email, role, created_on)"
+                    " VALUES (?,?,?,?)",
+                    ("Test Admin", "admin@test.local", "admin", "2026-11-29"),
                 )
                 db.commit()
                 break
@@ -241,11 +241,12 @@ class QuickAddValidationTests(unittest.TestCase):
         db.close()
         self.assertEqual(rows, 1)
 
-    def test_login_required(self):
+    def test_open_without_login(self):
+        # No login since 1 Dec 2026: quick-add works for anyone.
         c = appmod.app.test_client()  # no session
         r = quick_add(c, barcode="8901030800018")
-        self.assertEqual(r.status_code, 302)
-        self.assertIn("/login", r.headers.get("Location", ""))
+        self.assertEqual(r.status_code, 201)
+        self.assertTrue(r.get_json().get("created"))
 
 
 class QuickAddModalTests(unittest.TestCase):
@@ -272,11 +273,11 @@ class QuickAddModalTests(unittest.TestCase):
         self.assertIn('data-scan-mode="addproduct"', html)
         self.assertIn("Barcode (EAN / GTIN, optional)", html)
 
-    def test_route_count_64(self):
+    def test_route_count_61(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 64)
+        self.assertEqual(len(rules), 61)
         decorators = len([r for r in rules])
-        self.assertEqual(decorators, 64)
+        self.assertEqual(decorators, 61)
 
     def test_no_duplicate_rules(self):
         seen = set()

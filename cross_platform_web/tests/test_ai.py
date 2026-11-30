@@ -67,9 +67,9 @@ def _urlopen_for(mapping):
 def admin_client():
     db = sqlite3.connect(os.path.join(WORK, "inventory.db"))
     db.execute(
-        "INSERT OR IGNORE INTO users (name, email, firebase_uid, role, created_on)"
-        " VALUES (?,?,?,?,?)",
-        ("Test Admin", "admin@test.local", "uid-admin", "admin", "2026-11-29"),
+        "INSERT OR IGNORE INTO users (name, email, role, created_on)"
+        " VALUES (?,?,?,?)",
+        ("Test Admin", "admin@test.local", "admin", "2026-11-29"),
     )
     db.commit()
     uid = db.execute(
@@ -186,16 +186,21 @@ class AiEndpointTests(unittest.TestCase):
         appmod.GEMINI_API_KEY = self._gemini
         appmod.GROQ_API_KEY = self._groq
 
-    def test_chat_requires_login(self):
+    def test_chat_open_without_login(self):
+        # No login since 1 Dec 2026: anonymous chat reaches the endpoint
+        # (no key configured here, so it answers no_key, not a redirect).
+        appmod.GEMINI_API_KEY = ""
+        appmod.GROQ_API_KEY = ""
         anon = appmod.app.test_client()
         r = anon.post("/api/ai/chat", json={"message": "hi"})
-        self.assertEqual(r.status_code, 302)
-        self.assertIn("/login", r.headers["Location"])
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json().get("error"), "no_key")
 
-    def test_assistant_page_requires_login(self):
+    def test_assistant_page_open_without_login(self):
         anon = appmod.app.test_client()
         r = anon.get("/assistant")
-        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("AI Assistant", r.get_data(as_text=True))
 
     def test_assistant_page_loads_without_key_and_explains(self):
         appmod.GEMINI_API_KEY = ""

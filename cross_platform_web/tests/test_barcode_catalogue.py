@@ -53,9 +53,9 @@ def make_client(admin=True):
         for _attempt in range(120):
             try:
                 db.execute(
-                    "INSERT OR IGNORE INTO users (name, email, firebase_uid, role, created_on)"
-                    " VALUES (?,?,?,?,?)",
-                    ("Test Admin", "admin@test.local", "uid-admin", "admin", "2026-11-29"),
+                    "INSERT OR IGNORE INTO users (name, email, role, created_on)"
+                    " VALUES (?,?,?,?)",
+                    ("Test Admin", "admin@test.local", "admin", "2026-11-29"),
                 )
                 db.commit()
                 break

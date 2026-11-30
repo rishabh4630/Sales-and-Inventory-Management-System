@@ -48,9 +48,9 @@ def make_client(admin=True):
         for _attempt in range(120):
             try:
                 db.execute(
-                    "INSERT OR IGNORE INTO users (name, email, firebase_uid, role, created_on)"
-                    " VALUES (?,?,?,?,?)",
-                    ("Test Admin", "admin@test.local", "uid-admin", "admin", "2026-11-29"),
+                    "INSERT OR IGNORE INTO users (name, email, role, created_on)"
+                    " VALUES (?,?,?,?)",
+                    ("Test Admin", "admin@test.local", "admin", "2026-11-29"),
                 )
                 db.commit()
                 break
@@ -120,22 +120,22 @@ def post_bill(c, lines, name="Bill Test", phone="98765 43210", discount="0", met
 class BillingRouteTests(unittest.TestCase):
     def test_route_inventory_has_billing(self):
         rules = [str(r) for r in appmod.app.url_map.iter_rules()]
-        self.assertEqual(len(rules), 64, "64 url_map rules expected (60 base + /billing + 3 AI)")
+        self.assertEqual(len(rules), 61, "61 url_map rules expected (57 base + /billing + 3 AI)")
         self.assertIn("/billing", rules)
         endpoints = {r.endpoint for r in appmod.app.url_map.iter_rules()}
         self.assertIn("billing", endpoints)
 
-    def test_anonymous_get_redirects_to_login(self):
+    def test_anonymous_get_open(self):
+        # No login since 1 Dec 2026: billing loads directly.
         r = appmod.app.test_client().get("/billing")
-        self.assertEqual(r.status_code, 302)
-        self.assertIn("/login", r.headers.get("Location", ""))
+        self.assertEqual(r.status_code, 200)
 
-    def test_anonymous_post_redirects_to_login(self):
+    def test_anonymous_post_open(self):
         r = appmod.app.test_client().post("/billing", data={
             "c_name": "X", "p_id": "P001", "qty": "1", "discount": "0",
         })
         self.assertEqual(r.status_code, 302)
-        self.assertIn("/login", r.headers.get("Location", ""))
+        self.assertNotIn("/login", r.headers.get("Location", ""))
 
     def test_page_renders(self):
         c = make_client()
@@ -521,7 +521,7 @@ assert "discount" in cols, "discount column missing after migration"
 assert row == ("SO-099", "Old Customer", "Mig Product", 2), "old order lost: %r" % (row,)
 # A multi-line bill must now work on the migrated DB.
 c = appmod.app.test_client()
-db.execute("INSERT OR IGNORE INTO users (name, email, firebase_uid, role, created_on) VALUES ('T','a@t.local','uid-x','admin','2026-11-29')")
+db.execute("INSERT OR IGNORE INTO users (name, email, role, created_on) VALUES ('T','a@t.local','admin','2026-11-29')")
 db.commit()
 uid = db.execute("SELECT id FROM users WHERE email='a@t.local'").fetchone()[0]
 db.close()

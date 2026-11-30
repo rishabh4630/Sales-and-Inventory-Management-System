@@ -95,9 +95,9 @@ class FakeResp:
 def admin_client():
     db = sqlite3.connect(os.path.join(WORK, "inventory.db"))
     db.execute(
-        "INSERT OR IGNORE INTO users (name, email, firebase_uid, role, created_on)"
-        " VALUES (?,?,?,?,?)",
-        ("Test Admin", "admin@test.local", "uid-admin", "admin", "2026-11-29"),
+        "INSERT OR IGNORE INTO users (name, email, role, created_on)"
+        " VALUES (?,?,?,?)",
+        ("Test Admin", "admin@test.local", "admin", "2026-11-29"),
     )
     db.commit()
     uid = db.execute(
@@ -222,11 +222,11 @@ class PinRouteTests(unittest.TestCase):
             self.assertEqual(r.status_code, 200)
             self.assertTrue(r.get_json()["found"])
 
-    def test_requires_login(self):
+    def test_open_without_login(self):
+        # No login since 1 Dec 2026: the lookup runs for anyone.
         anon = appmod.app.test_client()
         r = anon.get("/api/pincode/226001")
-        self.assertEqual(r.status_code, 302)
-        self.assertIn("/login", r.headers["Location"])
+        self.assertEqual(r.status_code, 200)
 
     def test_frontend_customers_page(self):
         h = self.c.get("/customers").get_data(as_text=True)
@@ -317,10 +317,10 @@ class PinRouteTests(unittest.TestCase):
         self.assertEqual(row[0], "Aliganj, Lucknow, Uttar Pradesh")
 
     def test_route_count(self):
-        # 63 @app.route decorators + Flask's automatic static route
-        # = 64 url_map rules.
+        # 60 @app.route decorators + Flask's automatic static route
+        # = 61 url_map rules.
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 64)
+        self.assertEqual(len(rules), 61)
 
 
 if __name__ == "__main__":

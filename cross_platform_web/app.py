@@ -15,17 +15,16 @@ Enterprise Edition (Nov 2026): premium navy/royal design, advanced
 This version  : Python + Flask + SQLite
                   -> Runs on Windows, macOS and Linux with the same code.
                      SQLite replaces SQL Server Express, the browser
-                     replaces WinForms. Login is Firebase Authentication
-                     (project "My Projects Auth") -- it replaces the
-                     original tbl_login table, so there is no local
-                     username/password table at all. Passwords were stored
-                     as plain text in tbl_login; Firebase stores them
-                     securely instead.
+                     replaces WinForms. There is NO login at all --
+                     the app is open to anyone with the link (owner's
+                     decision, 1 Dec 2026: the old login system was removed
+                     and no password login replaces it). The original
+                     tbl_login table is gone.
 
 Tables kept from the original (same names/columns where they matter):
   tbl_category, tbl_product, tbl_supplier, tbl_employee,
   tbl_customerorder, tbl_sorder, tbl_mesure (+ deliveries, purchases,
-  users -- the last only links a Firebase account to a Flask session).
+  users -- the last holds the single local admin row the app runs as).
 
 Run:
     Windows :  run_windows.bat        (or: py app.py)
@@ -54,7 +53,6 @@ from functools import wraps
 
 from flask import Flask, flash, g, jsonify, redirect, render_template_string, request, send_file, session, url_for
 
-import firebase_auth
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATABASE = os.path.join(BASE_DIR, "inventory.db")
@@ -173,7 +171,6 @@ def init_db(seed=True):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
             email TEXT UNIQUE NOT NULL,
-            firebase_uid TEXT,
             role TEXT NOT NULL DEFAULT 'customer',
             created_on TEXT
         );
@@ -376,10 +373,10 @@ def _has_admin(db):
 
 def is_admin():
     """True for role 'admin'. Safety net: when NO admin exists at all
-    (e.g. the live DB where the first Firebase user was stored as
-    'customer' before roles existed), the earliest registered user
-    counts as admin so the shop is never locked out of its own admin
-    tools. An admin can always set explicit roles on /users."""
+    (e.g. an old DB where the earliest user was stored as 'customer'
+    before roles existed), the earliest registered user counts as admin
+    so the shop is never locked out of its own admin tools. An admin
+    can always set explicit roles on /users."""
     u = current_user()
     if not u:
         return False
@@ -1735,129 +1732,33 @@ def _esc(value):
 
 
 # ---------------------------------------------------------------------------
-# Login (Firebase only -- replaces tbl_login; no local password is stored)
+# No login -- the app is open (owner's decision, 1 Dec 2026)
 # ---------------------------------------------------------------------------
-def current_user():
-    if "user_id" not in session:
-        return None
-    return get_db().execute(
-        "SELECT id, name, email, role, created_on FROM users WHERE id=?", (session["user_id"],)
-    ).fetchone()
-
-
-def login_required(view):
-    @wraps(view)
-    def wrapped(*args, **kwargs):
-        if "user_id" not in session:
-            flash("Please sign in with Firebase first to continue.")
-            return redirect(url_for("login", next=request.path))
-        return view(*args, **kwargs)
-
-    return wrapped
-
-
-def _firebase_find_or_create_user(db, email, name, uid):
-    """Find the local user for a verified Firebase sign-in, or create one.
-
-    Links by Firebase uid first, then by email. New users get a random,
-    unusable password placeholder -- there is no password column at all,
-    so they can only ever sign in through Firebase.
-    """
-    row = None
-    if uid:
-        row = db.execute("SELECT * FROM users WHERE firebase_uid=?", (uid,)).fetchone()
-    if row is None:
-        row = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+# The old login system was removed on 1 Dec 2026 at the owner's request, and no
+# password login replaces it: every page is open to anyone with the link.
+# current_user() keeps working for the rest of the app (roles, activity
+# logs, cost-price gating): with no session user it returns the single
+# local admin row, so the app behaves as if always signed in as admin.
+# Tests still set session["user_id"] to exercise staff/customer views.
+def _local_admin_user(db):
+    """The single local admin row; created on first use."""
+    row = db.execute("SELECT * FROM users WHERE email=?", ("admin@local",)).fetchone()
     if row is not None:
-        if uid and not row["firebase_uid"]:
-            db.execute("UPDATE users SET firebase_uid=? WHERE id=?", (uid, row["id"]))
-            db.commit()
         return row
-    # First user ever on this database becomes the admin; later
-    # Firebase sign-ins become staff (an admin can change roles on
-    # /users). 'customer' stays a valid role an admin can assign.
-    n_users = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-    role = "admin" if n_users == 0 else "staff"
     db.execute(
-        "INSERT INTO users (name, email, firebase_uid, role, created_on) VALUES (?,?,?,?,?)",
-        (name, email, uid or None, role, _today()),
+        "INSERT INTO users (name, email, role, created_on) VALUES (?,?,?,?)",
+        ("Admin", "admin@local", "admin", _today()),
     )
     db.commit()
-    return db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+    return db.execute("SELECT * FROM users WHERE email=?", ("admin@local",)).fetchone()
 
 
-@app.route("/login", methods=["GET"])
-def login():
-    if current_user():
-        return redirect(url_for("home"))
-    fb = firebase_auth.login_html()
-    if not fb:
-        fb = (
-            "<p style='color:#b42318'>Firebase is not configured on this server yet. "
-            "Set the FIREBASE_WEB_CONFIG environment variable (or add "
-            "firebase-config.json next to firebase_auth.py) with the Firebase web "
-            "config, then restart the app.</p>"
-        )
-    body = """
-<div class="auth-wrap">
-  <div class="auth-brand">
-    <div class="brand-mark">S</div>
-    <h1>Sales &amp; Inventory</h1>
-    <p class="brand-tagline">Run your whole shop from one calm, beautiful place — stock, orders, suppliers and deliveries, on any device.</p>
-    <ul class="auth-feats">
-      <li>Products, stock levels &amp; low-stock alerts</li>
-      <li>Customer &amp; supplier orders in one flow</li>
-      <li>Purchase, delivery &amp; search — no paperwork</li>
-    </ul>
-  </div>
-  <div class="auth-card">
-    <h2>Sign In</h2>
-    <p class="hint">Sign in with your Firebase account to manage the shop inventory.</p>
-""" + fb + """
-    <p class="hint" style="margin-top:16px">New here? Use the <b>Create a Firebase account</b>
-form above, confirm your email from the link in your inbox, then sign in below.
-Demo data is pre-loaded; anything you change is stored in the local
-<code>inventory.db</code> file.</p>
-    <p class="auth-secure"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Secured by Firebase Auth — your password never touches this server.</p>
-  </div>
-</div>
-"""
-
-    return page("Sign In", body)
-
-
-@app.route("/logout")
-def logout():
-    session.clear()
-    flash("Signed out.")
-    return redirect(url_for("login"))
-
-
-@app.route("/auth/firebase", methods=["POST"])
-def auth_firebase():
-    data = request.get_json(silent=True) or {}
-    id_token = data.get("idToken")
-    if not id_token:
-        return jsonify({"ok": False, "error": "Missing idToken."}), 400
-    try:
-        claims = firebase_auth.verify_id_token(id_token)
-    except firebase_auth.FirebaseNotConfigured as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 503
-    except firebase_auth.InvalidFirebaseToken as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 401
-    if claims.get("email_verified") is not True:
-        return jsonify(
-            {"ok": False, "error": "Please confirm your email first. We sent a confirmation link to your email."}
-        ), 403
-    email = (claims.get("email") or "").strip().lower()
-    if not email:
-        return jsonify({"ok": False, "error": "This Firebase account has no email address."}), 400
-    name = (claims.get("name") or "").strip() or email.split("@")[0]
-    user = _firebase_find_or_create_user(get_db(), email, name, claims.get("uid") or "")
-    session["user_id"] = user["id"]
-    session["user_name"] = user["name"]
-    session["user_email"] = user["email"]
-    return jsonify({"ok": True, "name": user["name"]})
+def current_user():
+    if "user_id" in session:
+        return get_db().execute(
+            "SELECT id, name, email, role, created_on FROM users WHERE id=?", (session["user_id"],)
+        ).fetchone()
+    return _local_admin_user(get_db())
 
 
 # ---------------------------------------------------------------------------
@@ -1885,12 +1786,12 @@ I18N = {
         "profile": "Profile", "database_backup": "Database Backup", "settings": "Settings",
         "search": "Search", "search_ph": "Search products, orders\u2026",
         "assistant": "AI Assistant",
-        "sign_out": "Sign Out", "toggle_theme": "Toggle dark mode",
+        "toggle_theme": "Toggle dark mode",
         "lang_toggle": "Switch language",
         "sec_sales": "SALES", "sec_inventory": "INVENTORY", "sec_orders": "ORDERS",
         "sec_people": "PEOPLE", "sec_purchases": "PURCHASES", "sec_insight": "INSIGHT",
         "sec_settings": "SETTINGS",
-        "page_foot": "Sales and Inventory Management System \u2014 Flask + SQLite cross-platform version (original: VB.NET WinForms + SQL Server Express). Login by Firebase Auth.",
+        "page_foot": "Sales and Inventory Management System \u2014 Flask + SQLite cross-platform version (original: VB.NET WinForms + SQL Server Express).",
     },
     "hi": {
         "dashboard": "\u0921\u0948\u0936\u092c\u094b\u0930\u094d\u0921", "new_sale": "\u0928\u0908 \u092c\u093f\u0915\u094d\u0930\u0940", "billing": "\u092c\u093f\u0932\u093f\u0902\u0917", "sales_history": "\u092c\u093f\u0915\u094d\u0930\u0940 \u0907\u0924\u093f\u0939\u093e\u0938",
@@ -1903,12 +1804,12 @@ I18N = {
         "profile": "\u092a\u094d\u0930\u094b\u092b\u093c\u093e\u0907\u0932", "database_backup": "\u0921\u0947\u091f\u093e\u092c\u0947\u0938 \u092c\u0948\u0915\u0905\u092a", "settings": "\u0938\u0947\u091f\u093f\u0902\u0917\u094d\u0938",
         "search": "\u0916\u094b\u091c", "search_ph": "\u0909\u0924\u094d\u092a\u093e\u0926, \u0911\u0930\u094d\u0921\u0930 \u0916\u094b\u091c\u0947\u0902\u2026",
         "assistant": "\u090f\u0906\u0908 \u0938\u0939\u093e\u092f\u0915",
-        "sign_out": "\u0938\u093e\u0907\u0928 \u0906\u0909\u091f", "toggle_theme": "\u0921\u093e\u0930\u094d\u0915 \u092e\u094b\u0921 \u092c\u0926\u0932\u0947\u0902",
+        "toggle_theme": "\u0921\u093e\u0930\u094d\u0915 \u092e\u094b\u0921 \u092c\u0926\u0932\u0947\u0902",
         "lang_toggle": "\u092d\u093e\u0937\u093e \u092c\u0926\u0932\u0947\u0902",
         "sec_sales": "\u092c\u093f\u0915\u094d\u0930\u0940", "sec_inventory": "\u0938\u094d\u091f\u0949\u0915", "sec_orders": "\u0911\u0930\u094d\u0921\u0930",
         "sec_people": "\u0932\u094b\u0917", "sec_purchases": "\u0916\u0930\u0940\u0926", "sec_insight": "\u091c\u093e\u0928\u0915\u093e\u0930\u0940",
         "sec_settings": "\u0938\u0947\u091f\u093f\u0902\u0917\u094d\u0938",
-        "page_foot": "\u0938\u0947\u0932\u094d\u0938 \u0914\u0930 \u0907\u0928\u0935\u0947\u0902\u091f\u0930\u0940 \u092a\u094d\u0930\u092c\u0902\u0927\u0928 \u092a\u094d\u0930\u0923\u093e\u0932\u0940 \u2014 Flask + SQLite \u0915\u094d\u0930\u0949\u0938-\u092a\u094d\u0932\u0947\u091f\u092b\u0949\u0930\u094d\u092e \u0938\u0902\u0938\u094d\u0915\u0930\u0923 (\u092e\u0942\u0932: VB.NET WinForms + SQL Server Express)\u0964 Firebase Auth \u0938\u0947 \u0932\u0949\u0917\u093f\u0928\u0964",
+        "page_foot": "\u0938\u0947\u0932\u094d\u0938 \u0914\u0930 \u0907\u0928\u0935\u0947\u0902\u091f\u0930\u0940 \u092a\u094d\u0930\u092c\u0902\u0927\u0928 \u092a\u094d\u0930\u0923\u093e\u0932\u0940 \u2014 Flask + SQLite \u0915\u094d\u0930\u0949\u0938-\u092a\u094d\u0932\u0947\u091f\u092b\u0949\u0930\u094d\u092e \u0938\u0902\u0938\u094d\u0915\u0930\u0923 (\u092e\u0942\u0932: VB.NET WinForms + SQL Server Express)\u0964",
     },
 }
 
@@ -2305,7 +2206,6 @@ LAYOUT = """
 [data-theme="dark"] .top-search { background: #12233f; }
 [data-theme="dark"] .top-search input { background: transparent; }
 [data-theme="dark"] .bell, [data-theme="dark"] .theme-toggle { background: var(--surface); }
-[data-theme="dark"] .signout { background: var(--surface); }
 [data-theme="dark"] .lang-toggle { background: var(--surface); }
 [data-theme="dark"] .btn-ghost { background: var(--surface); }
 [data-theme="dark"] .btn-danger { background: #450a0a; color: #fca5a5; }
@@ -2317,10 +2217,6 @@ LAYOUT = """
 [data-theme="dark"] .flash { background: #172554; border-color: #1e3a8a; color: #bfdbfe; }
 [data-theme="dark"] .flash.error { background: #450a0a; border-color: #7f1d1d; color: #fecaca; }
 [data-theme="dark"] .low { color: #f87171; }
-[data-theme="dark"] .firebase-auth { border-top-color: var(--line); }
-[data-theme="dark"] #firebase-info { background: #052e16; border-color: #14532d; }
-[data-theme="dark"] #firebase-error { background: #450a0a; border-color: #7f1d1d; }
-[data-theme="dark"] #firebase-resend-btn { background: var(--surface); }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html { -webkit-text-size-adjust: 100%; }
 body { font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background: var(--bg); color: var(--ink); font-size: 15px; line-height: 1.55; }
@@ -2354,8 +2250,6 @@ a:hover { text-decoration: underline; }
 .user-avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--brand-grad); color: #fff; display: inline-block; vertical-align: middle; text-align: center; line-height: 34px; font-size: 14px; font-weight: 700; flex-shrink: 0; margin-right: 10px; }
 .topbar .user { display: inline-block; vertical-align: middle; font-size: 13px; line-height: 1.3; color: var(--ink-soft); white-space: nowrap; }
 .topbar .user small { display: block; font-size: 11.5px; color: var(--muted); }
-.signout { font-size: 13px; font-weight: 600; color: var(--ink-soft); background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 7px 14px; text-decoration: none; flex-shrink: 0; white-space: nowrap; }
-.signout:hover { border-color: #c7cde0; color: var(--ink); text-decoration: none; }
 .lang-toggle { font-size: 13px; font-weight: 600; color: var(--ink-soft); background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; text-decoration: none; flex-shrink: 0; white-space: nowrap; }
 .lang-toggle:hover { border-color: #c7cde0; color: var(--ink); text-decoration: none; }
 .top-search { display: flex; align-items: center; gap: 8px; background: #f1f5f9; border: 1px solid var(--line); border-radius: 999px; padding: 6px 8px 6px 13px; width: 250px; transition: border-color .18s ease, box-shadow .18s ease, background .18s ease; }
@@ -2460,16 +2354,6 @@ label input { margin-top: 6px; width: 100%; }
 .auth-card h2 { font-family: var(--font-display); font-size: 23px; }
 .auth-secure { display: flex; align-items: center; gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
 .auth-secure svg { width: 14px; height: 14px; color: #94a3b8; flex-shrink: 0; }
-.firebase-auth { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 10px; }
-.firebase-auth form { margin-bottom: 6px; }
-.firebase-auth form > p:first-child { font-size: 15px; font-weight: 700; margin: 14px 0 10px; }
-.firebase-auth label { font-size: 13px; font-weight: 600; color: var(--ink-soft); }
-.firebase-auth input { width: 100%; margin-top: 6px; }
-.firebase-auth button[type="submit"] { width: 100%; margin-top: 6px; }
-#firebase-resend-btn { width: 100%; background: #fff; color: var(--ink-soft); border: 1px solid var(--line); box-shadow: none; }
-#firebase-info, #firebase-error { border-radius: 10px; padding: 10px 12px; font-size: 13.5px; }
-#firebase-info { background: #f0fdf4; border: 1px solid #bbf7d0; }
-#firebase-error { background: #fef2f2; border: 1px solid #fecaca; }
 
 
 /* ---------- enterprise additions ---------- */
@@ -2670,7 +2554,7 @@ th.sortable:hover { color: var(--ink); }
     <a href="/backup" class="{{ 'active' if active=='backup' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>{{ t('database_backup') }}</a>
     <a href="/settings" class="{{ 'active' if active=='settings' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>{{ t('settings') }}</a>
     <a href="/search" class="{{ 'active' if active=='search' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>{{ t('search') }}</a>
-    <div class="side-foot">Enterprise Edition &middot; Nov 2026<br>Flask + SQLite &middot; Firebase Auth</div>
+    <div class="side-foot">Enterprise Edition &middot; Nov 2026<br>Flask + SQLite</div>
   </div>
   <div class="main">
     <div class="topbar">
@@ -2686,7 +2570,6 @@ th.sortable:hover { color: var(--ink); }
         <div class="user-avatar">{{ user_name[0] | upper }}</div>
         <div class="user">{{ user_name }}<small>{{ user_email }}</small></div>
       </div>
-      <a class="signout" href="/logout">{{ t('sign_out') }}</a>
       {% endif %}
     </div>
     <div class="content">
@@ -2959,7 +2842,6 @@ def set_lang(code):
 
 
 @app.route("/")
-@login_required
 def home():
     db = get_db()
     today = date.today()
@@ -3591,7 +3473,6 @@ document.addEventListener('DOMContentLoaded', function () {
 # Routes - Categories (tbl_category)
 # ---------------------------------------------------------------------------
 @app.route("/categories", methods=["GET", "POST"])
-@login_required
 def categories():
     db = get_db()
     if request.method == "POST":
@@ -3640,7 +3521,6 @@ def categories():
 
 
 @app.route("/categories/delete/<cat_id>", methods=["POST"])
-@login_required
 def delete_category(cat_id):
     if not can_delete():
         flash("Only an admin can delete records.", "error")
@@ -4802,7 +4682,6 @@ def scan_ui(mode, suppliers_json="[]", categories_json="[]"):
 # Routes - Products (tbl_product)
 # ---------------------------------------------------------------------------
 @app.route("/products", methods=["GET", "POST"])
-@login_required
 def products():
     db = get_db()
     if request.method == "POST":
@@ -5033,7 +4912,6 @@ def products():
 
 
 @app.route("/products/labels")
-@login_required
 def product_labels():
     """Printable shelf labels -- name + price + barcode (JsBarcode).
     scope=all (every product) or scope=low (stock < 10). Barcodes are
@@ -5076,7 +4954,6 @@ def product_labels():
 
 
 @app.route("/products/edit/<p_id>", methods=["GET", "POST"])
-@login_required
 def edit_product(p_id):
     db = get_db()
     row = db.execute("SELECT * FROM products WHERE p_id=?", (p_id,)).fetchone()
@@ -5172,7 +5049,6 @@ def edit_product(p_id):
 
 
 @app.route("/products/delete/<p_id>", methods=["POST"])
-@login_required
 def delete_product(p_id):
     if not can_delete():
         flash("Only an admin can delete records.", "error")
@@ -5191,7 +5067,6 @@ def delete_product(p_id):
 # Routes - Suppliers (tbl_supplier)
 # ---------------------------------------------------------------------------
 @app.route("/suppliers", methods=["GET", "POST"])
-@login_required
 def suppliers():
     db = get_db()
     if request.method == "POST":
@@ -5256,7 +5131,6 @@ def suppliers():
 
 
 @app.route("/suppliers/delete/<s_id>", methods=["POST"])
-@login_required
 def delete_supplier(s_id):
     if not can_delete():
         flash("Only an admin can delete records.", "error")
@@ -5275,7 +5149,6 @@ def delete_supplier(s_id):
 # Routes - Employees (tbl_employee)
 # ---------------------------------------------------------------------------
 @app.route("/employees", methods=["GET", "POST"])
-@login_required
 def employees():
     db = get_db()
     if request.method == "POST":
@@ -5340,7 +5213,6 @@ def employees():
 
 
 @app.route("/employees/delete/<empid>", methods=["POST"])
-@login_required
 def delete_employee(empid):
     if not can_delete():
         flash("Only an admin can delete records.", "error")
@@ -5359,7 +5231,6 @@ def delete_employee(empid):
 # Routes - Customer Orders (tbl_customerorder) + Delivery Details
 # ---------------------------------------------------------------------------
 @app.route("/orders", methods=["GET", "POST"])
-@login_required
 def orders():
     db = get_db()
     if request.method == "POST":
@@ -5585,7 +5456,6 @@ def orders():
 # invoice for that orderno is shown.
 # ---------------------------------------------------------------------------
 @app.route("/billing", methods=["GET", "POST"])
-@login_required
 def billing():
     db = get_db()
     if request.method == "POST":
@@ -5887,7 +5757,6 @@ __SCAN_UI__
 # Routes - Supplier Orders (tbl_sorder)
 # ---------------------------------------------------------------------------
 @app.route("/supplier-orders")
-@login_required
 def supplier_orders():
     db = get_db()
     rows = db.execute("SELECT * FROM supplier_orders ORDER BY odate DESC, o_no DESC").fetchall()
@@ -5918,7 +5787,6 @@ def supplier_orders():
 
 
 @app.route("/supplier-orders/receive/<o_no>", methods=["POST"])
-@login_required
 def receive_supplier_order(o_no):
     db = get_db()
     row = db.execute("SELECT * FROM supplier_orders WHERE o_no=?", (o_no,)).fetchone()
@@ -5948,7 +5816,6 @@ def receive_supplier_order(o_no):
 # Routes - Purchase (adds stock + a supplier order)
 # ---------------------------------------------------------------------------
 @app.route("/purchase", methods=["GET", "POST"])
-@login_required
 def purchase():
     db = get_db()
     if request.method == "POST":
@@ -6014,7 +5881,6 @@ def purchase():
 # Routes - Delivery Details
 # ---------------------------------------------------------------------------
 @app.route("/deliveries", methods=["GET", "POST"])
-@login_required
 def deliveries():
     db = get_db()
     if request.method == "POST":
@@ -6082,7 +5948,6 @@ def deliveries():
 # Routes - Search (products, customer orders, suppliers)
 # ---------------------------------------------------------------------------
 @app.route("/search")
-@login_required
 def search():
     q = request.args.get("q", "").strip()
     body = """
@@ -6259,7 +6124,6 @@ def _invoice_html(data, upi_id="", shop_name=""):
 
 
 @app.route("/invoices")
-@login_required
 def invoices():
     db = get_db()
     rows = db.execute("SELECT * FROM customer_orders ORDER BY order_date DESC, orderno DESC").fetchall()
@@ -6285,7 +6149,6 @@ def invoices():
 
 
 @app.route("/invoice/<orderno>")
-@login_required
 def invoice_view(orderno):
     db = get_db()
     data = _invoice_data(db, orderno)
@@ -6298,7 +6161,6 @@ def invoice_view(orderno):
 
 
 @app.route("/invoice/<orderno>/pdf")
-@login_required
 def invoice_pdf(orderno):
     db = get_db()
     data = _invoice_data(db, orderno)
@@ -6325,7 +6187,6 @@ def invoice_pdf(orderno):
 # Enterprise routes - Returns & Refunds
 # ---------------------------------------------------------------------------
 @app.route("/returns", methods=["GET", "POST"])
-@login_required
 def returns():
     db = get_db()
     if request.method == "POST":
@@ -6409,7 +6270,6 @@ def returns():
 
 
 @app.route("/returns/delete/<int:rid>", methods=["POST"])
-@login_required
 @admin_required
 def delete_return(rid):
     db = get_db()
@@ -6480,7 +6340,6 @@ def _monthly_pnl(db):
 
 
 @app.route("/reports")
-@login_required
 def reports():
     db = get_db()
     months = _monthly_pnl(db)
@@ -6599,7 +6458,6 @@ def _gst_months(db):
 
 
 @app.route("/reports/gst")
-@login_required
 def gst_report():
     db = get_db()
     months = _gst_months(db)
@@ -6634,7 +6492,6 @@ def gst_report():
 
 
 @app.route("/reports/gst/export.csv")
-@login_required
 def gst_csv():
     db = get_db()
     months = _gst_months(db)
@@ -6650,7 +6507,6 @@ def gst_csv():
 
 
 @app.route("/reports/export/csv")
-@login_required
 def reports_csv():
     months = _monthly_pnl(get_db())
     buf = io.StringIO()
@@ -6665,7 +6521,6 @@ def reports_csv():
 
 
 @app.route("/reports/export/pdf")
-@login_required
 def reports_pdf():
     try:
         from weasyprint import HTML
@@ -6707,7 +6562,6 @@ EXPENSE_CATEGORIES = ("Rent", "Electricity", "Salary", "Transport", "Other")
 
 
 @app.route("/expenses", methods=["GET", "POST"])
-@login_required
 def expenses():
     db = get_db()
     if request.method == "POST":
@@ -6774,7 +6628,6 @@ def expenses():
 
 
 @app.route("/expenses/delete/<int:eid>", methods=["POST"])
-@login_required
 @admin_required
 def delete_expense(eid):
     db = get_db()
@@ -7040,7 +6893,6 @@ def _assistant_prompt(summary, question):
 
 
 @app.route("/api/product/by-code")
-@login_required
 def product_by_code():
     """Product lookup by a scanned code. Matches, in order: the product
     code (p_id, case-insensitive), the saved real-world barcode, then
@@ -7102,7 +6954,6 @@ def product_by_code():
 
 
 @app.route("/api/product/quick-add", methods=["POST"])
-@login_required
 def product_quick_add():
     """Inline quick-add from the scan modal: a scanned barcode that is
     not in the DB can be added right there, without leaving the page.
@@ -7212,7 +7063,6 @@ def openfoodfacts_lookup(code):
 
 
 @app.route("/api/product/openfoodfacts")
-@login_required
 def product_openfoodfacts():
     """Free OpenFoodFacts lookup for a scanned barcode that is NOT in
     the shop's own DB. Digits only, 8-14 chars; anything else is a 400.
@@ -7260,7 +7110,6 @@ def pincode_lookup(pin):
 
 
 @app.route("/api/pincode/<pincode>")
-@login_required
 def pincode_lookup_route(pincode):
     """Free India Post PIN lookup: exactly 6 digits, else 400.
     {found: true, city, district, state} or {found: false}."""
@@ -7289,7 +7138,6 @@ AI_NO_KEY_MSG = (
 
 
 @app.route("/assistant")
-@login_required
 def assistant():
     """AI Assistant chat page. The shop summary is computed fresh on
     every question (in api_ai_chat), never stored. Without a key the
@@ -7322,7 +7170,6 @@ __NOTICE__
 
 
 @app.route("/api/ai/chat", methods=["POST"])
-@login_required
 def api_ai_chat():
     """Chat with the shop assistant. The prompt carries a small live
     shop summary (counts, low stock, today's sales, top sellers) --
@@ -7344,7 +7191,6 @@ def api_ai_chat():
 
 
 @app.route("/api/ai/describe", methods=["POST"])
-@login_required
 def api_ai_describe():
     """Write a short catalogue description for a product name. The
     user reviews the text in the form before saving -- nothing is
@@ -7404,7 +7250,6 @@ def _audit_save_counts(db, aid):
 
 
 @app.route("/audit", methods=["GET", "POST"])
-@login_required
 def audit_list():
     db = get_db()
     if request.method == "POST":
@@ -7456,7 +7301,6 @@ def audit_list():
 
 
 @app.route("/audit/<int:aid>", methods=["GET", "POST"])
-@login_required
 def audit_detail(aid):
     db = get_db()
     sess = db.execute("SELECT * FROM audit_sessions WHERE id=?", (aid,)).fetchone()
@@ -7553,7 +7397,6 @@ __TABLE_CLOSE__
 
 
 @app.route("/audit/<int:aid>/apply", methods=["POST"])
-@login_required
 def audit_apply(aid):
     db = get_db()
     sess = db.execute("SELECT * FROM audit_sessions WHERE id=?", (aid,)).fetchone()
@@ -7580,7 +7423,6 @@ def audit_apply(aid):
 
 
 @app.route("/audit/delete/<int:aid>", methods=["POST"])
-@login_required
 @admin_required
 def audit_delete(aid):
     db = get_db()
@@ -7600,7 +7442,6 @@ def audit_delete(aid):
 
 
 @app.route("/orders/export.csv")
-@login_required
 def orders_csv():
     rows = get_db().execute("SELECT * FROM customer_orders ORDER BY order_date DESC, orderno DESC").fetchall()
     buf = io.StringIO()
@@ -7620,7 +7461,6 @@ def orders_csv():
 # Enterprise routes - Customers (ledger + payments)
 # ---------------------------------------------------------------------------
 @app.route("/customers", methods=["GET", "POST"])
-@login_required
 def customers():
     db = get_db()
     if request.method == "POST":
@@ -7753,7 +7593,6 @@ __SECTIONS__
 # Enterprise routes - Notifications center, Activity, Stock history
 # ---------------------------------------------------------------------------
 @app.route("/notifications")
-@login_required
 def notifications():
     db = get_db()
     today = date.today()
@@ -7801,7 +7640,6 @@ def notifications():
 
 
 @app.route("/activity")
-@login_required
 def activity():
     rows = get_db().execute(
         "SELECT user_name, user_email, action, detail, created_on FROM activity_logs ORDER BY id DESC LIMIT 200"
@@ -7821,7 +7659,6 @@ def activity():
 
 
 @app.route("/stock-history")
-@login_required
 def stock_history():
     rows = get_db().execute(
         "SELECT p_id, p_name, change_qty, reason, user_name, created_on FROM stock_history ORDER BY id DESC LIMIT 200"
@@ -7844,7 +7681,6 @@ def stock_history():
 # Enterprise routes - Users & roles, Profile
 # ---------------------------------------------------------------------------
 @app.route("/users")
-@login_required
 @admin_required
 def users():
     rows = get_db().execute("SELECT id, name, email, role, created_on FROM users ORDER BY id").fetchall()
@@ -7862,14 +7698,13 @@ def users():
     )
     body = """
 <h2>User Management</h2>
-<p class="hint">Firebase accounts linked to this shop. Admin sees everything including cost prices and deletes; staff cannot delete and cannot see cost prices; customer is view-only for management actions. Roles are enforced on the server, not just by hiding buttons.</p>
+<p class="hint">Shop user accounts. Admin sees everything including cost prices and deletes; staff cannot delete and cannot see cost prices; customer is view-only for management actions. Roles are enforced on the server, not just by hiding buttons.</p>
 <div class="panel"><table><tr><th>Name</th><th>Email</th><th>Role</th><th>Joined</th><th></th></tr>%s</table></div>
 """ % (body_rows if body_rows else "<tr><td colspan='5' class='muted'>No users yet.</td></tr>")
     return page("User Management", body, active="users")
 
 
 @app.route("/users/role/<int:uid>", methods=["POST"])
-@login_required
 @admin_required
 def set_user_role(uid):
     db = get_db()
@@ -7895,7 +7730,6 @@ def set_user_role(uid):
 
 
 @app.route("/settings", methods=["GET", "POST"])
-@login_required
 def settings():
     """Shop settings -- name + UPI ID for the invoice payment QR.
     Anyone signed in can view; only admins can change."""
@@ -7937,13 +7771,12 @@ def settings():
 
 
 @app.route("/profile")
-@login_required
 def profile():
     u = current_user()
     role_desc = {
         "admin": "Full access — cost prices, deletes, user management, backup and restore.",
         "staff": "Can add/edit and record sales — cannot delete records or see cost prices.",
-        "customer": "Linked Firebase account — management actions are limited.",
+        "customer": "Shop user — management actions are limited.",
     }.get(u["role"], "")
     body = """
 <h2>Profile</h2>
@@ -7966,7 +7799,6 @@ def profile():
 # Enterprise routes - Backup & Restore
 # ---------------------------------------------------------------------------
 @app.route("/backup")
-@login_required
 @admin_required
 def backup():
     size = os.path.getsize(DATABASE) if os.path.exists(DATABASE) else 0
@@ -7985,7 +7817,6 @@ def backup():
 
 
 @app.route("/backup/download")
-@login_required
 @admin_required
 def backup_download():
     if not os.path.exists(DATABASE):
@@ -7998,7 +7829,6 @@ def backup_download():
 
 
 @app.route("/backup/restore", methods=["POST"])
-@login_required
 @admin_required
 def backup_restore():
     f = request.files.get("dbfile")
@@ -8040,7 +7870,6 @@ def backup_restore():
 # Enterprise routes - Products CSV Import
 # ---------------------------------------------------------------------------
 @app.route("/products/import", methods=["GET", "POST"])
-@login_required
 def products_import():
     db = get_db()
     if request.method == "POST":
@@ -8129,7 +7958,6 @@ def products_import():
 # Enterprise routes - Delivery receipt (printable)
 # ---------------------------------------------------------------------------
 @app.route("/delivery/<did>/receipt")
-@login_required
 def delivery_receipt(did):
     db = get_db()
     d = db.execute("SELECT * FROM deliveries WHERE id=?", (did,)).fetchone()
@@ -8204,7 +8032,7 @@ MANIFEST = {
 SW_JS = """
 var CACHE = 'sales-inventory-v1';
 var ASSETS = [
-  '/', '/login',
+  '/',
   'https://cdn.jsdelivr.net/npm/@tabler/core@1.3.2/dist/css/tabler.min.css',
   'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js',
   'https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js',
