@@ -207,6 +207,8 @@ class AiEndpointTests(unittest.TestCase):
         self.assertIn("aiChatInput", html)
         self.assertIn("aiSpeakToggle", html)
         self.assertIn("ai-mic", html)
+        # Speaker emoji sits right before the auto-speak checkbox label.
+        self.assertIn("🔊 <label><input type=\"checkbox\" id=\"aiSpeakToggle\"> Jawab bol kar sunayein</label>", html)
         # The no-key notice names the env var to set, in Hinglish.
         self.assertIn("GEMINI_API_KEY", html)
         self.assertIn("key chahiye", html)

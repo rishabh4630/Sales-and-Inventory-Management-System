@@ -7179,7 +7179,7 @@ __NOTICE__
     <button type="button" class="btn btn-small btn-ghost ai-chip">Aaj ki sale kitni hui?</button>
     <button type="button" class="btn btn-small btn-ghost ai-chip">Sabse zyada bikne wale products kaun se hain?</button>
   </p>
-  <p class="hint"><label><input type="checkbox" id="aiSpeakToggle"> Jawab bol kar sunayein (speaker)</label> <span class="voice-note"></span></p>
+  <p class="hint">🔊 <label><input type="checkbox" id="aiSpeakToggle"> Jawab bol kar sunayein</label> <span class="voice-note"></span></p>
 </div>
 """ .replace("__NOTICE__", notice)
     return page("AI Assistant", body + AI_SCRIPT, active="assistant")
