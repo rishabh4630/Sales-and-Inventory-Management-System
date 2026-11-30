@@ -96,5 +96,47 @@ authorized).
 - Cost price vs selling price: the original has both (`price` and
   `sprice`). The demo data has one price per product, so the seed uses
   it as the selling price and 80% of it as the cost price.
+
+## Barcode-name catalogue
+
+`barcode_names.csv` (~22,000 Indian products, barcode -> name) is
+used only as a scan-autofill hint: when a scanned barcode is not in
+the shop DB, the name prefills in the quick-add / Add Product form
+(the price is still manual -- no source has prices). Data: PackSense
+India product catalogue, release 2026-11-03, a cleaned copy of Open
+Food Facts data, available under the Open Database License (ODbL).
+Names are community-entered and can be wrong or out of date -- the
+user can always correct the prefilled name before saving.
+
+Barcode scan in the Add Product form fills more than the name: when
+OpenFoodFacts knows the product, its category is guessed against the
+shop's categories (keyword match, only on a confident hit), its pack
+size sets the unit (g/kg/ml/l/pcs), and brand + pack size fill the
+description when that field is empty. The barcode itself and a GS1
+expiry prefill as before; the price is never filled from a scan --
+see Label OCR below for the printed-MRP route. Parser tests:
+`tests/test_barcode_fill.js` (node).
+
+## Label OCR (Add Product)
+
+The Add Product form on the Products page has a "Label Photo se Bharo
+(OCR)" button: take (or pick) a photo of the product label and the
+printed text is read in the browser with Tesseract.js v5 (jsDelivr
+CDN, free, no API key, no new Python dependency, no new routes) and
+the form auto-fills. Auto-fills: product name (brand + product lines),
+selling price from the printed MRP, expiry date (EXP/Best Before --
+DD/MM/YYYY, MM/YYYY or Month-name YYYY, month-only dates become the
+last day of that month), unit (g/kg/ml/l/pcs, only when it matches a
+unit in the shop), a category guess from keywords (e.g. mosquito
+repellent -> Home & Kitchen, soap -> Personal Care), and a short
+description ("Brand • 45ml • MRP ₹80") when the description field is
+empty. Stays manual: cost price, supplier, opening stock, and the
+barcode -- OCR reads printed text only and cannot read the barcode
+number (use the Scan button for that). The printed MRP is only a
+starting selling price and is editable; the category is a guess, so
+check it before saving. The raw OCR text is shown under the button
+("OCR ne kya padha") for transparency. Parser tests:
+`tests/test_ocr_parse.js` (node); UI tests: `tests/test_ocr_ui.py`.
+
 - Employee joining date / basic salary in the seed are demo placeholders
   (the static demo has no values for them).

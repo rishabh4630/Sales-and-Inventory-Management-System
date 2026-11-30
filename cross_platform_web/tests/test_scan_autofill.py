@@ -292,6 +292,7 @@ class AddFormScanTests(unittest.TestCase):
 
     def test_addproduct_js_present(self):
         for marker in ["fillAddForm", "lookupOnlineAdd",
+                       "matchShopCategory", "parseQtyUnit",
                        "mode === 'addproduct'", "data-scan-mode"]:
             self.assertIn(marker, self.html, marker)
 

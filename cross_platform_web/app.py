@@ -2249,6 +2249,7 @@ LAYOUT = """
 <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script>try{var __t=localStorage.getItem('sales-theme');if(__t){document.documentElement.setAttribute('data-theme',__t);}}catch(e){}</script>
 <style>
 :root {
@@ -3758,10 +3759,13 @@ window.__scanCategories = __CATEGORIES_JSON__;
     setStatus('Product nahi mila: ' + code, true);
     if (mode === 'addproduct') {
       // Fill the Add Product form IN PLACE -- no navigation, the
-      // half-filled form stays as it is. Barcode first, then the OFF
-      // lookup fills the name and the GS1 expiry fills the expiry.
-      fillAddForm({ barcode: addCode, expiry: gs1Expiry });
+      // half-filled form stays as it is. Barcode first, then the
+      // catalogue name (if the scan found one) and the GS1 expiry
+      // fill their fields; the OFF lookup is the fallback for names
+      // the catalogue does not know.
+      fillAddForm({ barcode: addCode, expiry: gs1Expiry, name: info.name_hint || '' });
       var note = 'Barcode bhar diya: <b>' + esc(addCode) + '</b>.';
+      if (info.name_hint) { note += '<br>Naam Indian catalogue se bhara gaya: <b>' + esc(info.name_hint) + '</b> — galat ho to badal lein.'; }
       if (gs1Expiry) { note += '<br>Expiry scan se mili: <b>' + esc(gs1Expiry) + '</b>.'; }
       note += '<br><button type="button" class="btn btn-small" id="scanOffBtn">Online se dhoondho</button> ' +
         '<span class="muted">Naam online se bharega — ya khud type karein.</span>' +
@@ -3781,7 +3785,8 @@ window.__scanCategories = __CATEGORIES_JSON__;
     }).join('');
     resultEl.innerHTML = '<div class="scan-notfound">Code <b>' + esc(code) + '</b> ka koi product nahi mila.<br>' +
       '<div class="scan-quickadd"><h4 style="margin:10px 0 4px">Naya product yahin jodein</h4>' +
-      '<div class="field"><label>Product Name</label><input id="qaName" placeholder="e.g. Parle-G Biscuit" autocomplete="off"></div>' +
+      '<div class="field"><label>Product Name</label><input id="qaName" placeholder="e.g. Parle-G Biscuit" autocomplete="off"' + (info.name_hint ? ' value="' + esc(info.name_hint) + '"' : '') + '></div>' +
+      (info.name_hint ? '<p class="hint" style="margin:2px 0 0">Naam Indian product catalogue se bhara gaya hai — galat ho to badal lein.</p>' : '') +
       '<div class="field"><label>Selling Price (&#8377;)</label><input id="qaPrice" type="number" step="0.01" min="0" placeholder="e.g. 10"></div>' +
       '<div class="field"><label>Opening Stock</label><input id="qaQty" type="number" min="0" value="1"></div>' +
       '<div class="field"><label>Category</label><select id="qaCat">' + catOpts + '</select></div>' +
@@ -3808,6 +3813,67 @@ window.__scanCategories = __CATEGORIES_JSON__;
       if (bnote) { bnote.innerHTML = 'Product nahi mila: <b>' + esc(code) + '</b> — scanner mein upar form se yahin jod lein.'; }
     }
   }
+  // Acceptable option texts for a parsed pack-size unit, matched
+  // against the shop's own Unit select (values differ per shop, so
+  // match on text, case-insensitively, and only on confidence).
+  var UNIT_TEXTS = {
+    g: ['g', 'gram', 'grams'], kg: ['kg', 'kilogram', 'kilograms'],
+    ml: ['ml', 'millilitre', 'millilitres', 'milliliter', 'milliliters'],
+    l: ['l', 'litre', 'litres', 'liter', 'liters'],
+    pcs: ['pcs', 'pc', 'piece', 'pieces']
+  };
+  // BEGIN matchShopCategory
+  function matchShopCategory(text, categories) {
+    // Guess the shop category for an OpenFoodFacts category/name.
+    // First a direct name hit, then keyword groups (personal-care
+    // keywords before 'oil', so hair oil does not become Grocery).
+    // Returns the category id, or '' when nothing matches confidently.
+    // NEVER force a wrong category -- '' leaves the select untouched.
+    if (!text || !categories || !categories.length) return '';
+    var t = String(text).toLowerCase();
+    var i, c;
+    for (i = 0; i < categories.length; i++) {
+      c = categories[i];
+      if (c.name && t.indexOf(String(c.name).toLowerCase()) !== -1) return c.id;
+    }
+    var groups = [
+      { keys: ['soap', 'shampoo', 'toothpaste', 'toothbrush', 'cream', 'lotion', 'face wash', 'hair oil', 'deodorant', 'perfume', 'sanitary', 'diaper', 'talc', 'shaving'], want: ['personal', 'care', 'cosmetic', 'beauty'] },
+      { keys: ['mosquito', 'repellent', 'coil', 'phenyl', 'cleaner', 'detergent', 'dishwash', 'floor cleaner', 'air freshener', 'insecticide'], want: ['home', 'household', 'cleaning'] },
+      { keys: ['bulb', 'wire', 'switch', 'fan', 'socket', 'tube light', 'battery', 'torch'], want: ['electrical', 'electric', 'electronic'] },
+      { keys: ['pen', 'pencil', 'notebook', 'eraser', 'paper'], want: ['stationery', 'stationary'] },
+      { keys: ['rice', 'dal', 'atta', 'flour', 'sugar', 'salt', 'tea', 'coffee', 'biscuit', 'noodle', 'pasta', 'sauce', 'ketchup', 'jam', 'pickle', 'ghee', 'oil', 'snack', 'chocolate', 'candy', 'namkeen', 'spice', 'masala', 'honey', 'oats', 'cereal', 'milk', 'curd', 'paneer', 'butter', 'cheese', 'juice', 'soft drink', 'water', 'spread', 'dessert'], want: ['grocer', 'food', 'kirana', 'general'] }
+    ];
+    for (var g = 0; g < groups.length; g++) {
+      var hit = false;
+      for (var k = 0; k < groups[g].keys.length; k++) {
+        if (t.indexOf(groups[g].keys[k]) !== -1) { hit = true; break; }
+      }
+      if (!hit) continue;
+      for (i = 0; i < categories.length; i++) {
+        c = categories[i];
+        var name = String(c.name || '').toLowerCase();
+        for (var w = 0; w < groups[g].want.length; w++) {
+          if (name.indexOf(groups[g].want[w]) !== -1) return c.id;
+        }
+      }
+      return '';
+    }
+    return '';
+  }
+  // END matchShopCategory
+  // BEGIN parseQtyUnit
+  function parseQtyUnit(qtyStr) {
+    // "45 ml" / "500g" / "1 L" / "70 g" -> {amount, unit}; unit is one
+    // of g/kg/ml/l/pcs. Returns null when no pack size is readable.
+    if (!qtyStr) return null;
+    var m = String(qtyStr).match(/(\d+(?:\.\d+)?)\s*(kg|g|ml|l|litre|litres|pcs|pieces|pack)\b/i);
+    if (!m) return null;
+    var u = m[2].toLowerCase();
+    if (u === 'litre' || u === 'litres') u = 'l';
+    if (u === 'pieces' || u === 'pack') u = 'pcs';
+    return { amount: m[1], unit: u };
+  }
+  // END parseQtyUnit
   function fillAddForm(vals) {
     // Writes into the Add Product form on the Products page. Only
     // non-empty values are written (an empty value never clears what
@@ -3815,15 +3881,42 @@ window.__scanCategories = __CATEGORIES_JSON__;
     // is NEVER auto-filled for a new barcode: no source has it (OFF
     // has no price; a plain EAN has none). If the barcode was in the
     // DB, by-code would have found the product instead -- see
-    // showFound 'addproduct'.
+    // showFound 'addproduct'. Category / unit come from the OFF
+    // lookup (keyword guess, only on a confident match); the
+    // description fills only when the field is still empty.
     function set(name, value) {
       if (value == null || value === '') return;
       var el = document.querySelector('input[name="' + name + '"]');
       if (el) { el.value = value; }
     }
+    function setIfEmpty(name, value) {
+      if (value == null || value === '') return;
+      var el = document.querySelector('input[name="' + name + '"]');
+      if (el && !el.value) { el.value = value; }
+    }
+    function setSelect(name, value, texts) {
+      var el = document.querySelector('select[name="' + name + '"]');
+      if (!el) return;
+      var i, o;
+      if (value) {
+        for (i = 0; i < el.options.length; i++) {
+          if (el.options[i].value === value) { el.value = value; return; }
+        }
+      }
+      if (texts) {
+        for (i = 0; i < el.options.length; i++) {
+          o = el.options[i];
+          if (texts.indexOf(o.text.toLowerCase()) !== -1 ||
+              texts.indexOf(o.value.toLowerCase()) !== -1) { el.value = o.value; return; }
+        }
+      }
+    }
     set('barcode', vals.barcode);
     set('p_name', vals.name);
     set('expiry_date', vals.expiry);
+    setSelect('cat_id', vals.categoryId);
+    setSelect('mesure', '', vals.unit ? UNIT_TEXTS[vals.unit] : null);
+    setIfEmpty('p_desc', vals.desc);
   }
   function lookupOnlineAdd(code, gtin, gs1Expiry) {
     var box = document.getElementById('scanOffResult');
@@ -3839,6 +3932,22 @@ window.__scanCategories = __CATEGORIES_JSON__;
           return;
         }
         var p = res.body;
+        // Fill everything OFF knows: name + category guess + unit
+        // from the pack size + brand/quantity description. Price is
+        // never filled (OFF has none) -- the user types it once.
+        function fillFromOff() {
+          var catId = matchShopCategory((p.category || '') + ' ' + p.name,
+            window.__scanCategories || []);
+          var q = parseQtyUnit(p.quantity || '');
+          var desc = [p.brand, p.quantity].filter(function (s) { return !!s; }).join(' \u2022 ');
+          fillAddForm({ name: p.name, categoryId: catId,
+            unit: q ? q.unit : '', desc: desc });
+          var filled = ['Naam'];
+          if (catId) filled.push('Category');
+          if (q) filled.push('Unit');
+          if (desc) filled.push('Description');
+          return filled;
+        }
         // The OFF name may already exist in the shop (added earlier
         // without a barcode) -- offer Edit instead of a duplicate.
         fetch('/api/product/by-code?code=' + encodeURIComponent(p.name))
@@ -3851,14 +3960,14 @@ window.__scanCategories = __CATEGORIES_JSON__;
                 '<p style="margin:10px 0 0"><a class="btn btn-small" href="/products/edit/' + esc(bj.code) + '">Edit Product</a></p></div>';
               return;
             }
-            fillAddForm({ name: p.name });
+            var filled = fillFromOff();
             var img = p.image ? '<img src="' + esc(p.image) + '" alt="" style="max-width:120px;max-height:120px;border-radius:8px;display:block;margin-bottom:6px">' : '';
             box.innerHTML = '<div class="scan-found">' + img + '<b>' + esc(p.name) + '</b>' +
               (p.brand ? '<br><span class="muted">' + esc(p.brand) + '</span>' : '') +
-              '<br><span class="muted">Naam form mein bhar diya — price pehli baar khud bharein, phir save ho jayega.</span></div>';
+              '<br><span class="muted">' + filled.join(', ') + ' form mein bhar diye — price pehli baar khud bharein, phir save ho jayega.</span></div>';
           })
           .catch(function () {
-            fillAddForm({ name: p.name });
+            fillFromOff();
             box.innerHTML = '<div class="scan-found"><b>' + esc(p.name) + '</b><br><span class="muted">Naam form mein bhar diya.</span></div>';
           });
       })
@@ -4027,6 +4136,235 @@ window.__scanCategories = __CATEGORIES_JSON__;
     manualInput.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); lookup(manualInput.value); }
     });
+  }
+})();
+</script>
+"""
+
+
+# ---------------------------------------------------------------------------
+# Label OCR (Tesseract.js, client-side only) -- a photo of a product label
+# fills the Add Product form: name, selling price (printed MRP), expiry,
+# unit and a category guess. No API key, no new Python dependency, no new
+# routes: the OCR runs entirely in the browser (tesseract.js v5 via
+# jsDelivr CDN). Honest limits: OCR reads PRINTED text only -- it cannot
+# read the barcode number (use the Scan button for that), the printed MRP
+# is only a starting selling price (edit it), and the category is a
+# keyword guess -- check it before saving. Cost price, supplier and
+# opening stock always stay manual. parseLabelText is PURE (no DOM) so
+# tests/test_ocr_parse.js can extract and test it on its own.
+# ---------------------------------------------------------------------------
+OCR_SCRIPT = """
+<script>
+(function () {
+// BEGIN parseLabelText
+function parseLabelText(text, categories) {
+  var out = {name: '', brand: '', mrp: '', expiry: '', netQty: '', unit: '', categoryName: '', desc: ''};
+  if (!text) return out;
+  var lines = String(text).split(/\\r?\\n/).map(function (l) { return l.trim(); }).filter(function (l) { return l; });
+  if (!lines.length) return out;
+  var full = lines.join('\\n');
+  var low = full.toLowerCase();
+
+  // MRP: first "MRP / M.R.P. / Maximum Retail Price" + a number.
+  var m = full.match(/(?:M\\.?\\s*R\\.?\\s*P\\.?|Maximum\\s+Retail\\s+Price)\\s*[:\\-]?\\s*(?:Rs\\.?|₹)?\\s*([\\d,]+(?:\\.\\d{1,2})?)/i);
+  if (m) {
+    var v = parseFloat(m[1].replace(/,/g, ''));
+    if (!isNaN(v)) out.mrp = v;
+  }
+
+  // Expiry: EXP / EXPIRY / Best Before / Use Before / BBE + a date.
+  // DD/MM/YYYY -> that day; MM/YYYY or Month-name YYYY -> last day of month.
+  var MONTHS = {jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12};
+  function lastDay(y, mo) { return new Date(y, mo, 0).getDate(); }
+  function iso(y, mo, d) {
+    return y + '-' + (mo < 10 ? '0' + mo : '' + mo) + '-' + (d < 10 ? '0' + d : '' + d);
+  }
+  var em = full.match(/(?:EXP(?:IRY)?|Best\\s+Before|Use\\s+Before|BBE)\\b[^0-9A-Za-z]{0,3}\\s*(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})/i);
+  if (em) {
+    out.expiry = iso(+em[3], +em[2], +em[1]);
+  } else {
+    em = full.match(/(?:EXP(?:IRY)?|Best\\s+Before|Use\\s+Before|BBE)\\b[^0-9A-Za-z]{0,3}\\s*(\\d{1,2})\\/(\\d{4})/i);
+    if (em && +em[1] >= 1 && +em[1] <= 12) {
+      out.expiry = iso(+em[2], +em[1], lastDay(+em[2], +em[1]));
+    } else {
+      em = full.match(/(?:EXP(?:IRY)?|Best\\s+Before|Use\\s+Before|BBE)\\b[^0-9A-Za-z]{0,3}\\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+(\\d{4})/i);
+      if (em) {
+        var mo2 = MONTHS[em[1].toLowerCase().slice(0, 3)];
+        out.expiry = iso(+em[2], mo2, lastDay(+em[2], mo2));
+      }
+    }
+  }
+
+  // Net qty: "Net Wt 70g" first, else any standalone "500g" / "1L" / "45ml".
+  var q = full.match(/Net\\s*(?:Wt\\.?|Weight|Qty\\.?|Quantity|Content)?\\s*:?\\s*([\\d]+(?:\\.\\d+)?)\\s*(kg|g|ml|l|litres?|liters?|pcs|packs?|pieces?)\\b/i);
+  if (!q) q = full.match(/\\b([\\d]+(?:\\.\\d+)?)\\s*(kg|g|ml|l|pcs)\\b/i);
+  if (q) {
+    out.netQty = parseFloat(q[1]);
+    var u = q[2].toLowerCase();
+    if (u === 'g' || u === 'kg' || u === 'ml') out.unit = u;
+    else if (u === 'l' || u.indexOf('lit') === 0) out.unit = 'l';
+    else out.unit = 'pcs';
+  }
+
+  // Name: best non-boilerplate lines from the top of the label.
+  var BOILER = /\\bMRP\\b|M\\.?\\s*R\\.?\\s*P|\\bEXP(?:IRY)?\\b|\\bMFG\\b|\\bBatch\\b|Net\\s*(Wt|Weight|Qty|Quantity|Content)|Best\\s+Before|Use\\s+Before|Manufactured|Marketed|Customer\\s+Care|FSSAI|Regd|Incl\\.?\\s+of\\s+all\\s+taxes|Country\\s+of\\s+Origin|\\bLic\\.?\\b/i;
+  function isQtyOnly(l) { return /^\\d+(?:\\.\\d+)?\\s*(kg|g|ml|l|litres?|liters?|pcs|packs?|pieces?)$/i.test(l); }
+  var cand = lines.filter(function (l) {
+    return !BOILER.test(l) && !isQtyOnly(l) && !/^\\d+$/.test(l) && l.length > 1;
+  });
+  var brand = '';
+  if (cand.length) {
+    var first = cand[0];
+    var words = first.split(/\\s+/);
+    if (words.length === 1 || (words.length === 2 && first === first.toUpperCase() && /[A-Z]/.test(first))) {
+      brand = first;
+      cand = cand.slice(1);
+    }
+  }
+  var parts = [];
+  if (brand) parts.push(brand);
+  for (var i = 0; i < cand.length && parts.length < 3; i++) {
+    if (cand[i].split(/\\s+/).length <= 6) parts.push(cand[i]);
+  }
+  out.brand = brand;
+  out.name = parts.join(' ').slice(0, 80).trim();
+
+  // Category guess: keywords -> a fragment of the real category name.
+  // Matched case-insensitively (substring); '' when nothing is confident.
+  var CATGROUPS = [
+    {kw: ['soap', 'shampoo', 'toothpaste', 'detergent', 'cream', 'lotion', 'hair', 'face wash', 'body wash'], parts: ['personal', 'care']},
+    {kw: ['rice', 'dal', 'atta', 'sugar', 'tea', 'coffee', 'biscuit', 'noodles', 'sauce', 'ghee', 'oil', 'salt', 'flour', 'masala', 'spice'], parts: ['grocer', 'food']},
+    {kw: ['mosquito', 'repellent', 'coil', 'phenyl', 'cleaner', 'dish wash', 'floor cleaner'], parts: ['home', 'household']},
+    {kw: ['bulb', 'wire', 'switch', 'fan', 'charger', 'kettle', 'tube light'], parts: ['electric']}
+  ];
+  var cats = (categories || []).map(function (c) {
+    return typeof c === 'string' ? c : (c && c.name) || '';
+  }).filter(function (c) { return c; });
+  for (var gi = 0; gi < CATGROUPS.length; gi++) {
+    var g = CATGROUPS[gi];
+    var hit = false;
+    for (var ki = 0; ki < g.kw.length; ki++) { if (low.indexOf(g.kw[ki]) !== -1) { hit = true; break; } }
+    if (!hit) continue;
+    var found = '';
+    for (var ci = 0; ci < cats.length; ci++) {
+      var cn = cats[ci].toLowerCase();
+      for (var pi = 0; pi < g.parts.length; pi++) {
+        if (cn.indexOf(g.parts[pi]) !== -1) { found = cats[ci]; break; }
+      }
+      if (found) break;
+    }
+    if (found) { out.categoryName = found; break; }
+  }
+
+  // Description: "Brand • 45ml • MRP ₹80" style, skipping missing parts.
+  var dparts = [];
+  if (out.brand) dparts.push(out.brand);
+  if (out.netQty !== '' && out.unit) dparts.push(out.netQty + out.unit);
+  if (out.mrp !== '') dparts.push('MRP ₹' + out.mrp);
+  out.desc = dparts.join(' • ');
+  return out;
+}
+// END parseLabelText
+
+  function setMesure(sel, unit) {
+    if (!sel || !unit) return false;
+    var opts = [];
+    for (var i = 0; i < sel.options.length; i++) opts.push(sel.options[i].value || sel.options[i].text);
+    var lowOpts = opts.map(function (o) { return String(o).toLowerCase(); });
+    var MAP = {g: ['gram', 'grams'], kg: ['kg', 'kilogram', 'kilograms'], ml: ['ml', 'millilitre', 'millilitres', 'milliliter', 'milliliters'], l: ['litre', 'litres', 'liter', 'liters'], pcs: ['pcs', 'piece', 'pieces']};
+    var cands = [unit].concat(MAP[unit] || []);
+    for (var j = 0; j < cands.length; j++) {
+      var idx = lowOpts.indexOf(cands[j].toLowerCase());
+      if (idx !== -1) { sel.value = opts[idx]; return true; }
+    }
+    return false;
+  }
+
+  function setCategory(sel, catName) {
+    if (!sel || !catName) return false;
+    var cats = window.__scanCategories || [];
+    for (var i = 0; i < cats.length; i++) {
+      if (cats[i] && cats[i].name === catName) { sel.value = String(cats[i].id); return true; }
+    }
+    for (var j = 0; j < sel.options.length; j++) {
+      if ((sel.options[j].text || '').trim() === catName) { sel.value = sel.options[j].value; return true; }
+    }
+    return false;
+  }
+
+  function initLabelOcr() {
+    var btn = document.getElementById('ocrBtn');
+    var fileInput = document.getElementById('ocrFile');
+    var statusEl = document.getElementById('ocrStatus');
+    var rawWrap = document.getElementById('ocrRawWrap');
+    var rawEl = document.getElementById('ocrRaw');
+    if (!btn || !fileInput) return;
+    btn.addEventListener('click', function () { fileInput.click(); });
+    fileInput.addEventListener('change', function () {
+      var file = fileInput.files && fileInput.files[0];
+      fileInput.value = '';
+      if (!file) return;
+      if (typeof Tesseract === 'undefined') {
+        if (statusEl) statusEl.textContent = 'OCR load nahi hua — internet check karein aur page dobara kholein.';
+        return;
+      }
+      var form = document.querySelector('form[method="post"][action="/products"]');
+      if (!form) return;
+      btn.disabled = true;
+      if (statusEl) statusEl.textContent = 'Label padh raha hoon...';
+      Tesseract.recognize(file, 'eng', {
+        logger: function (m) {
+          if (statusEl && m.status === 'recognizing text' && typeof m.progress === 'number') {
+            statusEl.textContent = 'Label padh raha hoon... ' + Math.round(m.progress * 100) + '%';
+          }
+        }
+      }).then(function (result) {
+        btn.disabled = false;
+        var text = (result && result.data && result.data.text) || '';
+        if (rawEl) rawEl.textContent = text;
+        if (rawWrap) rawWrap.open = !!text.trim();
+        if (!text.trim()) {
+          if (statusEl) statusEl.textContent = 'Label padh nahi paya — saaf, seedhi, roshni wali photo lein.';
+          return;
+        }
+        var parsed = parseLabelText(text, window.__scanCategories || []);
+        function field(name) { return form.querySelector('[name="' + name + '"]'); }
+        var done = [];
+        var nameEl = field('p_name');
+        if (parsed.name && nameEl) { nameEl.value = parsed.name; done.push('Naam'); }
+        var spriceEl = field('sprice');
+        if (parsed.mrp !== '' && spriceEl) { spriceEl.value = parsed.mrp; done.push('MRP ₹' + parsed.mrp + ' → Selling Price'); }
+        var expiryEl = field('expiry_date');
+        if (parsed.expiry && expiryEl) {
+          expiryEl.value = parsed.expiry;
+          done.push('Expiry ' + parsed.expiry.split('-').reverse().join('/'));
+        }
+        if (parsed.netQty !== '' && parsed.unit) {
+          setMesure(field('mesure'), parsed.unit);
+          done.push(parsed.netQty + parsed.unit);
+        }
+        var catEl = field('cat_id');
+        if (parsed.categoryName && catEl && setCategory(catEl, parsed.categoryName)) {
+          done.push('Category: ' + parsed.categoryName);
+        }
+        var descEl = field('p_desc');
+        if (parsed.desc && descEl && !descEl.value.trim()) { descEl.value = parsed.desc; done.push('Description'); }
+        if (statusEl) {
+          if (done.length) statusEl.textContent = 'Bhar diya: ' + done.join(', ') + '. Check karke Add Product dabayein.';
+          else statusEl.textContent = 'Label padh liya, par naam/MRP/expiry kuch bhar nahi paya — fields manually bharein.';
+        }
+      }).catch(function () {
+        btn.disabled = false;
+        if (statusEl) statusEl.textContent = 'OCR me dikkat aayi — dobara try karein ya manually bharein.';
+      });
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initLabelOcr);
+  } else {
+    initLabelOcr();
   }
 })();
 </script>
@@ -4285,6 +4623,12 @@ def products():
   <table id="productsTable"><tr><th>Code</th><th>Product</th><th>Category</th><th class='num'>Selling Price</th><th>Stock</th><th>Unit</th>%s<th>Supplier</th><th>Expiry</th><th>Barcode / QR</th><th></th></tr>%s</table>
 </div>
 %s<div class="panel"><h3>Add Product</h3>
+  <div class="ocr-toolbar" style="margin-bottom:10px">
+    <button type="button" class="btn btn-small" id="ocrBtn">Label Photo se Bharo (OCR)</button>
+    <input type="file" id="ocrFile" accept="image/*" capture="environment" style="display:none">
+    <span id="ocrStatus" class="hint" role="status" style="margin-left:8px"></span>
+    <details id="ocrRawWrap" style="margin-top:6px"><summary>OCR ne kya padha</summary><pre id="ocrRaw" style="white-space:pre-wrap"></pre></details>
+  </div>
   <form method="post" action="/products"><div class="form-grid">
     <div class="field"><label>Product Name</label><input name="p_name" value="%s" placeholder="e.g. Ceiling Fan" required></div>
     <div class="field"><label>Product Code (optional)</label><input name="p_id" value="%s" placeholder="Blank = auto code"></div>
@@ -4316,7 +4660,7 @@ def products():
         _options(suppliers, "s_name", "s_name"),
         _esc(new_expiry),
         scan_ui("products", json.dumps([s["s_name"] for s in suppliers]),
-                json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])),
+                json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])) + OCR_SCRIPT,
     )
     return page("Products", body, active="products")
 
@@ -6127,6 +6471,44 @@ def parse_gs1(code):
     return {"gtin": gtin, "expiry": expiry}
 
 
+_BARCODE_NAMES = None
+
+
+def _load_barcode_names():
+    """Indian product-name catalogue (PackSense India, release
+    2026-11-03 -- a cleaned copy of Open Food Facts data, ODbL):
+    barcode -> product name, ~22,000 named Indian products. Used for
+    scan autofill when the product is not in the shop DB yet and OFF
+    has no record either. Loaded lazily once per process; a missing
+    file just means no hints. Source + licence are noted in
+    README.md (Barcode-name catalogue)."""
+    global _BARCODE_NAMES
+    if _BARCODE_NAMES is None:
+        names = {}
+        try:
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "barcode_names.csv")
+            with open(path, newline="", encoding="utf-8") as f:
+                for row in csv.DictReader(f):
+                    code = (row.get("code") or "").strip()
+                    name = (row.get("name") or "").strip()
+                    if code and name:
+                        names[code] = name
+        except OSError:
+            names = {}
+        _BARCODE_NAMES = names
+    return _BARCODE_NAMES
+
+
+def _catalogue_name(code):
+    """Name hint from the Indian catalogue, trying GTIN-14/13 forms
+    (a leading-0 GTIN-14 is the same product as its GTIN-13)."""
+    names = _load_barcode_names()
+    for cand in _barcode_candidates(code):
+        if cand in names:
+            return names[cand]
+    return None
+
+
 def _barcode_candidates(code):
     """GTIN forms to try for one scanned code. A GTIN-14 with a leading
     0 is the same product as its GTIN-13 (and vice versa): a shop may
@@ -6171,8 +6553,17 @@ def product_by_code():
     if row is None:
         row = db.execute("SELECT * FROM products WHERE p_name=?", (code,)).fetchone()
     if row is None:
-        return jsonify({"found": False, "code": code, "gtin": gs1["gtin"],
-                        "gs1_expiry": gs1["expiry"]}), 404
+        # Not in the shop yet -- but the Indian product-name catalogue
+        # may know it: the name then prefills in the quick-add form /
+        # Add Product form, so only the price stays manual (no source
+        # has prices). Still 404: the product itself is not found.
+        hint = _catalogue_name(lookup_code)
+        resp = {"found": False, "code": code, "gtin": gs1["gtin"],
+                "gs1_expiry": gs1["expiry"]}
+        if hint:
+            resp["name_hint"] = hint
+            resp["name_source"] = "catalogue"
+        return jsonify(resp), 404
     product = {"name": row["p_name"], "code": row["p_id"], "price": row["sprice"], "stock": row["qty"]}
     if can_see_cost():
         product["cost"] = row["price"]
@@ -6271,8 +6662,11 @@ OFF_USER_AGENT = "SalesInventory/1.0 (shop inventory lookup)"
 
 def openfoodfacts_lookup(code):
     """Look a barcode up on OpenFoodFacts. Returns a small dict with
-    name/brand/image/category, or None when the product is absent or
-    the API cannot be reached. Never raises."""
+    name/brand/image/category/quantity, or None when the product is
+    absent or the API cannot be reached. Never raises. Quantity is
+    the printed pack size (e.g. "45 ml") -- it fills the unit in the
+    Add Product form; OFF has no price and no expiry, and none is
+    invented here."""
     url = OFF_API_URL % urllib.parse.quote(code, safe="")
     req = urllib.request.Request(url, headers={"User-Agent": OFF_USER_AGENT})
     try:
@@ -6295,7 +6689,9 @@ def openfoodfacts_lookup(code):
     image = (prod.get("image_url") or prod.get("image_front_url") or "").strip()
     cats = (prod.get("categories") or "").strip()
     category = cats.split(",")[0].strip() if cats else ""
-    return {"name": name, "brand": brands, "image": image, "category": category}
+    quantity = (prod.get("quantity") or "").strip()
+    return {"name": name, "brand": brands, "image": image, "category": category,
+            "quantity": quantity}
 
 
 @app.route("/api/product/openfoodfacts")
@@ -7199,6 +7595,7 @@ var ASSETS = [
   'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js',
   'https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',
+  'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
   'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap',
   '/icon-192.png', '/icon-512.png', '/manifest.json'
 ];

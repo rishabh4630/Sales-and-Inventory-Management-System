@@ -34,6 +34,7 @@ OFF_PRODUCT = {
         "brands": "Ferrero",
         "image_url": "https://images.openfoodfacts.org/nutella.jpg",
         "categories": "Desserts, Spreads",
+        "quantity": "750 g",
     },
 }
 
@@ -91,6 +92,7 @@ class OffRouteTests(unittest.TestCase):
         self.assertEqual(j["name"], "Nutella")
         self.assertEqual(j["brand"], "Ferrero")
         self.assertEqual(j["category"], "Desserts")
+        self.assertEqual(j["quantity"], "750 g")
         self.assertIn("nutella.jpg", j["image"])
         self.assertEqual(j["code"], "3017620422003")
 
