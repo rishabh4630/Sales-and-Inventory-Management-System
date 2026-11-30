@@ -62,6 +62,14 @@ DATABASE = os.path.join(BASE_DIR, "inventory.db")
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "sales-inventory-dev-key-change-me")
 
+# Free AI keys -- read ONLY from the environment, never from code, chat
+# or memory. GEMINI_API_KEY: free key from Google AI Studio (no card);
+# GROQ_API_KEY: free key from console.groq.com (no card). Either one
+# enables the AI assistant + description writer; with neither set those
+# features stay dormant and the app works exactly as before.
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+
 
 # ---------------------------------------------------------------------------
 # Database
@@ -104,7 +112,8 @@ def init_db(seed=True):
             price REAL NOT NULL DEFAULT 0,
             sprice REAL NOT NULL DEFAULT 0,
             p_desc TEXT,
-            supplier TEXT
+            supplier TEXT,
+            image_url TEXT
         );
         CREATE TABLE IF NOT EXISTS suppliers (
             s_id TEXT PRIMARY KEY,
@@ -264,7 +273,9 @@ def _migrate(db):
         # found by its real barcode -- no duplicate product needed.
         # Saving a barcode remembers the price + expiry with it, so the
         # next scan of the same barcode fills name + price + expiry.
-        "products": [("expiry_date", "TEXT"), ("barcode", "TEXT")],
+        # image_url: an AI-generated (Pollinations) or pasted product
+        # photo link, shown on the product row and the printable labels.
+        "products": [("expiry_date", "TEXT"), ("barcode", "TEXT"), ("image_url", "TEXT")],
         "customer_orders": [("discount", "REAL NOT NULL DEFAULT 0")],
         "deliveries": [("partner", "TEXT"), ("eta", "TEXT")],
     }
@@ -1873,6 +1884,7 @@ I18N = {
         "notifications": "Notifications", "user_management": "User Management",
         "profile": "Profile", "database_backup": "Database Backup", "settings": "Settings",
         "search": "Search", "search_ph": "Search products, orders\u2026",
+        "assistant": "AI Assistant",
         "sign_out": "Sign Out", "toggle_theme": "Toggle dark mode",
         "lang_toggle": "Switch language",
         "sec_sales": "SALES", "sec_inventory": "INVENTORY", "sec_orders": "ORDERS",
@@ -1890,6 +1902,7 @@ I18N = {
         "notifications": "\u0938\u0942\u091a\u0928\u093e\u090f\u0901", "user_management": "\u0909\u092a\u092f\u094b\u0917\u0915\u0930\u094d\u0924\u093e \u092a\u094d\u0930\u092c\u0902\u0927\u0928",
         "profile": "\u092a\u094d\u0930\u094b\u092b\u093c\u093e\u0907\u0932", "database_backup": "\u0921\u0947\u091f\u093e\u092c\u0947\u0938 \u092c\u0948\u0915\u0905\u092a", "settings": "\u0938\u0947\u091f\u093f\u0902\u0917\u094d\u0938",
         "search": "\u0916\u094b\u091c", "search_ph": "\u0909\u0924\u094d\u092a\u093e\u0926, \u0911\u0930\u094d\u0921\u0930 \u0916\u094b\u091c\u0947\u0902\u2026",
+        "assistant": "\u090f\u0906\u0908 \u0938\u0939\u093e\u092f\u0915",
         "sign_out": "\u0938\u093e\u0907\u0928 \u0906\u0909\u091f", "toggle_theme": "\u0921\u093e\u0930\u094d\u0915 \u092e\u094b\u0921 \u092c\u0926\u0932\u0947\u0902",
         "lang_toggle": "\u092d\u093e\u0937\u093e \u092c\u0926\u0932\u0947\u0902",
         "sec_sales": "\u092c\u093f\u0915\u094d\u0930\u0940", "sec_inventory": "\u0938\u094d\u091f\u0949\u0915", "sec_orders": "\u0911\u0930\u094d\u0921\u0930",
@@ -1909,6 +1922,7 @@ def t(key):
 
 _TITLE_HI = {
     "Dashboard": "\u0921\u0948\u0936\u092c\u094b\u0930\u094d\u0921",
+    "AI Assistant": "\u090f\u0906\u0908 \u0938\u0939\u093e\u092f\u0915",
     "Category Details": "\u0936\u094d\u0930\u0947\u0923\u0940 \u0935\u093f\u0935\u0930\u0923",
     "Categories": "\u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901",
     "Products": "\u0909\u0924\u094d\u092a\u093e\u0926",
@@ -2649,6 +2663,7 @@ th.sortable:hover { color: var(--ink); }
     <h3>{{ t('sec_insight') }}</h3>
     <a href="/reports" class="{{ 'active' if active=='reports' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>{{ t('reports') }}</a>
     <a href="/notifications" class="{{ 'active' if active=='notifications' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{{ t('notifications') }}</a>
+    <a href="/assistant" class="{{ 'active' if active=='assistant' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9Z"/></svg>{{ t('assistant') }}</a>
     <h3>{{ t('sec_settings') }}</h3>
     <a href="/users" class="{{ 'active' if active=='users' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/></svg>{{ t('user_management') }}</a>
     <a href="/profile" class="{{ 'active' if active=='profile' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>{{ t('profile') }}</a>
@@ -4372,6 +4387,211 @@ function parseLabelText(text, categories) {
 
 
 # ---------------------------------------------------------------------------
+# AI features (all free) -- description writer + product photos (Pollinations,
+# no key) + voice (Web Speech API, no key) + assistant chat wiring.
+# pollinationsImageUrl is PURE (no DOM) so tests/test_ai_image_url.js can
+# extract and test it on its own. Voice feature-detects: unsupported
+# browsers get the mic buttons hidden + a one-line note, never an error.
+# Honest limits: Pollinations allows 1 new image per 45 seconds per IP and
+# stamps a small logo in the corner; the LLM free tiers are rate-limited
+# (Gemini Flash ~a few requests a minute, Groq 30/min); voice recognition
+# quality varies and Chrome sends audio to Google's servers.
+# ---------------------------------------------------------------------------
+AI_SCRIPT = """
+<script>
+(function () {
+function escHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function aiNote(msg) {
+  var el = document.getElementById('aiStatus');
+  if (el) { el.textContent = msg; return; }
+  var log = document.getElementById('aiChatLog');
+  if (log) addChatLine('sys', msg);
+}
+// BEGIN pollinationsImageUrl
+function pollinationsImageUrl(name, category, seed) {
+  var prompt = 'clean product photo of ' + name + (category ? ', ' + category : '') + ', on plain white background, studio lighting, centered, no text, no watermark';
+  return 'https://image.pollinations.ai/prompt/' + encodeURIComponent(prompt) + '?width=512&height=512&seed=' + (seed || 1);
+}
+// END pollinationsImageUrl
+
+// --- Description writer: "AI se likho" fills the form's Description. ---
+document.querySelectorAll('.ai-describe-btn').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    var form = btn.closest('form') || document;
+    var nameInput = form.querySelector('input[name="p_name"]');
+    var descInput = form.querySelector('input[name="p_desc"]');
+    var catSel = form.querySelector('select[name="cat_id"]');
+    var name = nameInput ? nameInput.value.trim() : '';
+    if (!name) { aiNote('Pehle Product Name bharein, phir AI se description likhwayein.'); return; }
+    var category = '';
+    if (catSel && catSel.selectedIndex >= 0) category = catSel.options[catSel.selectedIndex].text;
+    btn.disabled = true;
+    aiNote('AI description likh raha hai...');
+    fetch('/api/ai/describe', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: name, category: category})})
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        btn.disabled = false;
+        if (j.description) {
+          if (descInput) descInput.value = j.description;
+          aiNote('Description bhar di — check karke Save karein.');
+        } else {
+          aiNote(j.message || 'AI se description nahi bani — dobara koshish karein.');
+        }
+      })
+      .catch(function () { btn.disabled = false; aiNote('AI se jud nahi paya — internet check karein.'); });
+  });
+});
+
+// --- Product photo: "AI se photo banao" (Pollinations, no key). Preview
+// first; the URL lands in the form's Photo field and is saved only when
+// the user saves the product.
+document.querySelectorAll('.ai-image-btn').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    var form = btn.closest('form') || document;
+    var field = btn.closest('.field');
+    var nameInput = form.querySelector('input[name="p_name"]');
+    var urlInput = form.querySelector('input[name="image_url"]');
+    var preview = field ? field.querySelector('.ai-img-preview') : null;
+    var note = field ? field.querySelector('.ai-img-note') : null;
+    var name = nameInput ? nameInput.value.trim() : '';
+    if (!name) { aiNote('Pehle Product Name bharein, phir AI se photo banwayein.'); return; }
+    var catSel = form.querySelector('select[name="cat_id"]');
+    var category = '';
+    if (catSel && catSel.selectedIndex >= 0) category = catSel.options[catSel.selectedIndex].text;
+    var url = pollinationsImageUrl(name, category, Math.floor(Math.random() * 100000));
+    if (urlInput) urlInput.value = url;
+    if (preview) { preview.src = url; preview.style.display = 'block'; }
+    if (note) note.style.display = 'block';
+    aiNote('Photo ban rahi hai — 45 second tak lag sakte hain (free limit: ek photo per 45 second). Preview dekh kar Save karein.');
+  });
+});
+
+// --- Voice: mic buttons (SpeechRecognition) + speaker for replies. ---
+var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) {
+  document.querySelectorAll('.ai-mic').forEach(function (b) { b.style.display = 'none'; });
+  document.querySelectorAll('.voice-note').forEach(function (n) { n.textContent = 'Is browser me bol kar likhna nahi chalta — Chrome ya Edge use karein.'; });
+} else {
+  document.querySelectorAll('.ai-mic').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var target = document.getElementById(btn.getAttribute('data-voice-target'));
+      if (!target) return;
+      var rec = new SR();
+      rec.lang = btn.getAttribute('data-voice-lang') || 'en-IN';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      btn.style.opacity = '0.5';
+      rec.onresult = function (e) {
+        target.value = e.results[0][0].transcript;
+        target.dispatchEvent(new Event('input', {bubbles: true}));
+        target.focus();
+      };
+      rec.onerror = function () { aiNote('Awaaz samajh nahi aayi — dobara bolein ya type karein.'); };
+      rec.onend = function () { btn.style.opacity = ''; };
+      try { rec.start(); } catch (e) { btn.style.opacity = ''; }
+    });
+  });
+}
+function speakText(text) {
+  if (!('speechSynthesis' in window)) return;
+  window.speechSynthesis.cancel();
+  var chunks = String(text).match(/[^.!?]+[.!?]+["']?|[^.!?]+$/g) || [text];
+  var buf = '';
+  var queue = [];
+  chunks.forEach(function (c) {
+    if ((buf + c).length > 180) { queue.push(buf); buf = c; } else { buf += c; }
+  });
+  if (buf) queue.push(buf);
+  queue.forEach(function (part) {
+    var u = new SpeechSynthesisUtterance(part);
+    var voices = window.speechSynthesis.getVoices();
+    var hindi = voices.filter(function (v) { return v.lang && v.lang.toLowerCase().indexOf('hi') === 0; })[0];
+    if (hindi) { u.voice = hindi; u.lang = hindi.lang; }
+    window.speechSynthesis.speak(u);
+  });
+}
+
+// --- Assistant chat (only on the /assistant page). ---
+var chatLog = document.getElementById('aiChatLog');
+var chatInput = document.getElementById('aiChatInput');
+var chatSend = document.getElementById('aiChatSend');
+function addChatLine(who, text, provider) {
+  if (!chatLog) return null;
+  var div = document.createElement('div');
+  if (who === 'you') {
+    div.style.cssText = 'align-self:flex-end;background:var(--brand-grad);color:#fff;padding:8px 12px;border-radius:12px;max-width:85%;white-space:pre-wrap';
+    div.textContent = text;
+  } else if (who === 'sys') {
+    div.style.cssText = 'align-self:center;color:var(--muted);font-size:13px;max-width:95%;white-space:pre-wrap';
+    div.textContent = text;
+  } else {
+    div.style.cssText = 'align-self:flex-start;background:var(--line);padding:8px 12px;border-radius:12px;max-width:85%;white-space:pre-wrap';
+    var span = document.createElement('span');
+    span.textContent = text;
+    div.appendChild(span);
+    var foot = document.createElement('div');
+    foot.style.cssText = 'margin-top:6px;display:flex;gap:8px;align-items:center';
+    var spk = document.createElement('button');
+    spk.type = 'button';
+    spk.className = 'btn btn-small btn-ghost';
+    spk.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg> Sunayein';
+    spk.addEventListener('click', function () {
+      if ('speechSynthesis' in window && window.speechSynthesis.speaking) { window.speechSynthesis.cancel(); return; }
+      speakText(text);
+    });
+    foot.appendChild(spk);
+    if (provider) {
+      var tag = document.createElement('span');
+      tag.className = 'muted';
+      tag.style.fontSize = '11px';
+      tag.textContent = 'via ' + (provider === 'gemini' ? 'Gemini' : 'Groq') + ' · free tier';
+      foot.appendChild(tag);
+    }
+    div.appendChild(foot);
+  }
+  chatLog.appendChild(div);
+  chatLog.scrollTop = chatLog.scrollHeight;
+  return div;
+}
+function sendChat() {
+  if (!chatInput || !chatLog) return;
+  var q = chatInput.value.trim();
+  if (!q) return;
+  addChatLine('you', q);
+  chatInput.value = '';
+  var thinking = addChatLine('ai', 'Soch raha hoon...');
+  fetch('/api/ai/chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({message: q})})
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (thinking) thinking.remove();
+      if (j.reply) {
+        addChatLine('ai', j.reply, j.provider);
+        var toggle = document.getElementById('aiSpeakToggle');
+        if (toggle && toggle.checked) speakText(j.reply);
+      } else {
+        addChatLine('sys', j.message || 'AI se jawab nahi mila — dobara koshish karein.');
+      }
+    })
+    .catch(function () {
+      if (thinking) thinking.remove();
+      addChatLine('sys', 'AI se jud nahi paya — internet check karein.');
+    });
+}
+if (chatSend && chatInput) {
+  chatSend.addEventListener('click', sendChat);
+  chatInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') sendChat(); });
+  document.querySelectorAll('.ai-chip').forEach(function (chip) {
+    chip.addEventListener('click', function () { chatInput.value = chip.textContent; sendChat(); });
+  });
+}
+})();
+</script>
+"""
+
+
+# ---------------------------------------------------------------------------
 # PIN-code lookup (India Post, free, no key) -- auto-fill city/state from a
 # 6-digit PIN. One small script, included on the Orders, Customers and
 # Suppliers pages; bind() no-ops on a page that lacks a given field triple.
@@ -4465,6 +4685,12 @@ def products():
         supplier = request.form.get("supplier", "").strip() or None
         p_desc = request.form.get("p_desc", "").strip() or None
         expiry_date = request.form.get("expiry_date", "").strip() or None
+        # Product photo link -- AI-generated (Pollinations) or pasted.
+        # Only http(s) URLs, max 500 chars; anything else is dropped
+        # silently so a bad link never breaks adding the product.
+        image_url = request.form.get("image_url", "").strip() or None
+        if image_url and (len(image_url) > 500 or not image_url.startswith(("http://", "https://"))):
+            image_url = None
         # Real-world barcode (EAN/GTIN) scanned off the product. Saved
         # with the product so the next scan of this barcode fills name +
         # price + expiry from the DB -- one barcode, one product.
@@ -4501,9 +4727,9 @@ def products():
             flash("Barcode %s is already saved on another product." % barcode, "error")
             return redirect(url_for("products"))
         db.execute(
-            "INSERT INTO products (p_id, p_name, cat_id, cat_name, qty, mesure, price, sprice, p_desc, supplier, expiry_date, barcode)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (p_id, name, cat_id, cat["cat_name"], qty, mesure, price, sprice, p_desc, supplier, expiry_date, barcode),
+            "INSERT INTO products (p_id, p_name, cat_id, cat_name, qty, mesure, price, sprice, p_desc, supplier, expiry_date, barcode, image_url)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (p_id, name, cat_id, cat["cat_name"], qty, mesure, price, sprice, p_desc, supplier, expiry_date, barcode, image_url),
         )
         db.commit()
         log_activity(db, "product", "Added product %s (%s), stock %d" % (name, p_id, qty))
@@ -4558,6 +4784,10 @@ def products():
     body_rows = ""
     for r in rows:
         cost_cell = "<td class='num'>%s</td>" % _rs(r["price"]) if admin else ""
+        thumb = (
+            "<img src='%s' alt='' loading='lazy' style='width:40px;height:40px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:8px'>"
+            % _esc(r["image_url"])
+        ) if r["image_url"] else ""
         del_btn = (
             "<form method='post' action='/products/delete/%s' style='display:inline'>"
             "<button type='submit' class='btn-small btn-danger' onclick=\"return confirm('Delete this product?')\">Delete</button>"
@@ -4584,7 +4814,7 @@ def products():
             % (
                 detail,
                 _esc(r["p_id"]),
-                _esc(r["p_name"]),
+                thumb + _esc(r["p_name"]),
                 _esc(r["cat_name"] or "-"),
                 _rs(r["sprice"]),
                 _stock_pill(r["qty"]),
@@ -4609,7 +4839,7 @@ def products():
 <p class="hint">Products, price and stock. Click a row for details. Add a product, or update stock from Purchase.</p>
 <div class="panel">
   <form method="get" action="/products"><div class="toolbar">
-    <input name="q" placeholder="Search products..." value="%s">
+    <div style="display:flex;gap:8px;flex:1;min-width:0"><input name="q" id="productsSearch" placeholder="Search products..." value="%s" style="flex:1;min-width:0"><button type="button" class="btn btn-small btn-ghost ai-mic" data-voice-target="productsSearch" data-voice-lang="en-IN" title="Bol kar likhein"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button></div>
     <select name="cat"><option value="">All categories</option>%s</select>
     <button type="submit" class="btn-small btn-ghost">Filter</button>
     <a class="btn btn-small btn-ghost" href="/products/import">CSV Import</a>
@@ -4618,7 +4848,7 @@ def products():
     <a class="btn btn-small btn-ghost" href="/products/labels?scope=low">Low-Stock Labels</a>
     <a class="btn btn-small btn-ghost" href="/audit">Stock Audit</a>
   </div></form>
-  <input class="table-filter" data-table-filter="productsTable" placeholder="Filter this table..." aria-label="Filter products table">
+  <div style="display:flex;gap:8px;align-items:center"><input class="table-filter" id="productsFilter" data-table-filter="productsTable" placeholder="Filter this table..." aria-label="Filter products table" style="flex:1;min-width:0"><button type="button" class="btn btn-small btn-ghost ai-mic" data-voice-target="productsFilter" data-voice-lang="en-IN" title="Bol kar likhein"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button></div>
   %s
   <table id="productsTable"><tr><th>Code</th><th>Product</th><th>Category</th><th class='num'>Selling Price</th><th>Stock</th><th>Unit</th>%s<th>Supplier</th><th>Expiry</th><th>Barcode / QR</th><th></th></tr>%s</table>
 </div>
@@ -4630,7 +4860,7 @@ def products():
     <details id="ocrRawWrap" style="margin-top:6px"><summary>OCR ne kya padha</summary><pre id="ocrRaw" style="white-space:pre-wrap"></pre></details>
   </div>
   <form method="post" action="/products"><div class="form-grid">
-    <div class="field"><label>Product Name</label><input name="p_name" value="%s" placeholder="e.g. Ceiling Fan" required></div>
+    <div class="field"><label>Product Name</label><div style="display:flex;gap:8px"><input name="p_name" value="%s" id="addPName" placeholder="e.g. Ceiling Fan" required style="flex:1;min-width:0"><button type="button" class="btn btn-small btn-ghost ai-mic" data-voice-target="addPName" data-voice-lang="en-IN" title="Bol kar likhein"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button></div></div>
     <div class="field"><label>Product Code (optional)</label><input name="p_id" value="%s" placeholder="Blank = auto code"></div>
     <div class="field"><label>Barcode (EAN / GTIN, optional)</label><div style="display:flex;gap:8px"><input name="barcode" value="%s" placeholder="Scan kiya hua barcode" style="flex:1;min-width:0"><button type="button" class="btn btn-small" data-scan-open data-scan-mode="addproduct">Scan</button></div></div>
     <div class="field"><label>Category</label><select name="cat_id">%s</select></div>
@@ -4640,8 +4870,9 @@ def products():
     <div class="field"><label>Unit</label><select name="mesure">%s</select></div>
     <div class="field"><label>Supplier</label><select name="supplier">%s</select></div>
     <div class="field"><label>Expiry Date</label><input name="expiry_date" type="date" value="%s"></div>
-    <div class="field"><label>Description</label><input name="p_desc" placeholder="Optional"></div>
-  </div><button type="submit">Add Product</button></form>
+    <div class="field"><label>Description</label><div style="display:flex;gap:8px"><input name="p_desc" placeholder="Optional" style="flex:1;min-width:0"><button type="button" class="btn btn-small ai-describe-btn">AI se likho</button></div></div>
+    <div class="field"><label>Photo (AI / URL, optional)</label><div style="display:flex;gap:8px"><input name="image_url" placeholder="AI photo ka link" style="flex:1;min-width:0"><button type="button" class="btn btn-small ai-image-btn">AI se photo banao</button></div><img class="ai-img-preview" alt="" style="display:none;max-width:160px;max-height:160px;border-radius:8px;margin-top:6px"><div class="hint ai-img-note" style="display:none">Pollinations (free, no key) se bani photo — ek photo me 45 second tak lag sakte hain, aur corner me chhota logo hota hai. Pasand na aaye to dobara banayein ya link hata dein.</div></div>
+  </div><p id="aiStatus" class="hint" role="status"></p><button type="submit">Add Product</button></form>
 </div>
 %s
 """ % (
@@ -4660,7 +4891,7 @@ def products():
         _options(suppliers, "s_name", "s_name"),
         _esc(new_expiry),
         scan_ui("products", json.dumps([s["s_name"] for s in suppliers]),
-                json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])) + OCR_SCRIPT,
+                json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])) + OCR_SCRIPT + AI_SCRIPT,
     )
     return page("Products", body, active="products")
 
@@ -4680,15 +4911,20 @@ def product_labels():
     else:
         rows = db.execute("SELECT * FROM products ORDER BY p_name").fetchall()
         title = "Product Labels"
-    cards = "".join(
-        '<div class="label-card"><div class="label-name">%s</div>'
-        '<div class="label-price">%s</div>'
-        '<svg class="jsbarcode" data-value="%s"></svg>'
-        '<div class="label-code">%s &middot; %s</div></div>'
-        % (_esc(r["p_name"]), _rs(r["sprice"]), _esc(r["p_id"]),
-           _esc(r["p_id"]), _esc(r["cat_name"] or "-"))
-        for r in rows
-    )
+    def _label_card(r):
+        img = (
+            '<img src="%s" alt="" style="max-width:100%%;max-height:64px;object-fit:contain;border-radius:6px">'
+            % _esc(r["image_url"])
+        ) if r["image_url"] else ""
+        return (
+            '<div class="label-card">%s<div class="label-name">%s</div>'
+            '<div class="label-price">%s</div>'
+            '<svg class="jsbarcode" data-value="%s"></svg>'
+            '<div class="label-code">%s &middot; %s</div></div>'
+            % (img, _esc(r["p_name"]), _rs(r["sprice"]), _esc(r["p_id"]),
+               _esc(r["p_id"]), _esc(r["cat_name"] or "-"))
+        )
+    cards = "".join(_label_card(r) for r in rows)
     body = """
 <h2>__TITLE__</h2>
 <p class="hint">Cut-out shelf labels with barcode. Use the browser Print button — sidebar and buttons are hidden on paper.</p>
@@ -4726,6 +4962,9 @@ def edit_product(p_id):
         p_desc = request.form.get("p_desc", "").strip() or None
         expiry_date = request.form.get("expiry_date", "").strip() or None
         barcode = request.form.get("barcode", "").strip() or None
+        image_url = request.form.get("image_url", "").strip() or None
+        if image_url and (len(image_url) > 500 or not image_url.startswith(("http://", "https://"))):
+            image_url = None
         if not can_see_cost():
             # Staff cannot change the cost price -- keep the stored value.
             price = row["price"]
@@ -4742,8 +4981,8 @@ def edit_product(p_id):
             flash("Barcode %s is already saved on another product." % barcode, "error")
             return redirect(url_for("edit_product", p_id=p_id))
         db.execute(
-            "UPDATE products SET p_name=?, cat_id=?, cat_name=?, qty=?, mesure=?, price=?, sprice=?, p_desc=?, supplier=?, expiry_date=?, barcode=? WHERE p_id=?",
-            (name, cat_id, cat["cat_name"], qty, mesure, price, sprice, p_desc, supplier, expiry_date, barcode, p_id),
+            "UPDATE products SET p_name=?, cat_id=?, cat_name=?, qty=?, mesure=?, price=?, sprice=?, p_desc=?, supplier=?, expiry_date=?, barcode=?, image_url=? WHERE p_id=?",
+            (name, cat_id, cat["cat_name"], qty, mesure, price, sprice, p_desc, supplier, expiry_date, barcode, image_url, p_id),
         )
         db.commit()
         log_activity(db, "product", "Updated product %s (%s)" % (p_id, name))
@@ -4764,7 +5003,7 @@ def edit_product(p_id):
 <h2>Edit Product %s</h2>
 <p class="hint">Update the product details.</p>
 <div class="panel"><form method="post"><div class="form-grid">
-  <div class="field"><label>Product Name</label><input name="p_name" value="%s" required></div>
+  <div class="field"><label>Product Name</label><div style="display:flex;gap:8px"><input name="p_name" value="%s" id="editPName" required style="flex:1;min-width:0"><button type="button" class="btn btn-small btn-ghost ai-mic" data-voice-target="editPName" data-voice-lang="en-IN" title="Bol kar likhein"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button></div></div>
   <div class="field"><label>Barcode (EAN / GTIN)</label><input name="barcode" value="%s" placeholder="Scan kiya hua barcode"></div>
   <div class="field"><label>Category</label><select name="cat_id">%s</select></div>
   %s
@@ -4773,8 +5012,9 @@ def edit_product(p_id):
   <div class="field"><label>Unit</label><select name="mesure">%s</select></div>
   <div class="field"><label>Supplier</label><select name="supplier">%s</select></div>
   <div class="field"><label>Expiry Date</label><input name="expiry_date" type="date" value="%s"></div>
-  <div class="field"><label>Description</label><input name="p_desc" value="%s"></div>
-</div><button type="submit">Save Changes</button>
+  <div class="field"><label>Description</label><div style="display:flex;gap:8px"><input name="p_desc" value="%s" style="flex:1;min-width:0"><button type="button" class="btn btn-small ai-describe-btn">AI se likho</button></div></div>
+  <div class="field"><label>Photo (AI / URL, optional)</label><div style="display:flex;gap:8px"><input name="image_url" value="%s" placeholder="AI photo ka link" style="flex:1;min-width:0"><button type="button" class="btn btn-small ai-image-btn">AI se photo banao</button></div><img class="ai-img-preview" src="%s" alt="" style="display:%s;max-width:160px;max-height:160px;border-radius:8px;margin-top:6px"><div class="hint ai-img-note">Pollinations (free, no key) se bani photo — ek photo me 45 second tak lag sakte hain, aur corner me chhota logo hota hai. Pasand na aaye to dobara banayein ya link hata dein.</div></div>
+</div><p id="aiStatus" class="hint" role="status"></p><button type="submit">Save Changes</button>
 <a class="btn btn-ghost" href="/products">Cancel</a></form></div>
 """ % (
         _esc(p_id),
@@ -4788,7 +5028,10 @@ def edit_product(p_id):
         _options(suppliers, "s_name", "s_name", row["supplier"]),
         _esc(row["expiry_date"] or ""),
         _esc(row["p_desc"] or ""),
-    )
+        _esc(row["image_url"] or ""),
+        _esc(row["image_url"] or ""),
+        "block" if row["image_url"] else "none",
+    ) + AI_SCRIPT
     return page("Edit Product", body, active="products")
 
 
@@ -6522,6 +6765,144 @@ def _barcode_candidates(code):
     return cands
 
 
+# ---------------------------------------------------------------------------
+# Free AI helpers (Gemini + Groq) -- 100% free tiers only, keys from the
+# environment only (GEMINI_API_KEY / GROQ_API_KEY). Gemini first
+# (gemini-3.8-flash, then gemini-3.5-flash-lite -- the current free-tier
+# Flash models; 2.0/2.5-flash are deprecated for new projects from
+# 1 Dec 2026), Groq second (openai/gpt-oss-20b, 30 RPM / 1,000 req/day
+# free). No key at all -> _ai_complete returns (None, 'no_key') and the
+# pages explain, in Hinglish, how to get a free key. Nothing here ever
+# raises, and no key is ever logged or returned to the client.
+# ---------------------------------------------------------------------------
+AI_TIMEOUT = 10
+GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_MODEL = "openai/gpt-oss-20b"
+
+
+def _ai_post_json(url, payload, headers):
+    """POST JSON, return parsed JSON or None. Never raises."""
+    try:
+        req = urllib.request.Request(
+            url, data=json.dumps(payload).encode("utf-8"),
+            headers=headers, method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=AI_TIMEOUT) as resp:
+            return json.loads(resp.read(200000).decode("utf-8", "replace"))
+    except Exception:
+        return None
+
+
+def _gemini_complete(prompt, max_tokens):
+    """Free-tier Gemini. Returns the reply text or None."""
+    if not GEMINI_API_KEY:
+        return None
+    for model in GEMINI_MODELS:
+        data = _ai_post_json(
+            GEMINI_URL % model + "?key=" + urllib.parse.quote(GEMINI_API_KEY),
+            {"contents": [{"parts": [{"text": prompt}]}],
+             "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.7}},
+            {"Content-Type": "application/json"},
+        )
+        if not data:
+            continue
+        try:
+            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        except (KeyError, IndexError, TypeError):
+            continue
+        if text:
+            return text
+    return None
+
+
+def _groq_complete(prompt, max_tokens):
+    """Free-tier Groq (openai/gpt-oss-20b, OpenAI-compatible). Returns
+    the reply text or None."""
+    if not GROQ_API_KEY:
+        return None
+    data = _ai_post_json(
+        GROQ_URL,
+        {"model": GROQ_MODEL,
+         "messages": [{"role": "user", "content": prompt}],
+         "max_tokens": max_tokens, "temperature": 0.7},
+        {"Content-Type": "application/json",
+         "Authorization": "Bearer " + GROQ_API_KEY},
+    )
+    if not data:
+        return None
+    try:
+        text = data["choices"][0]["message"]["content"].strip()
+    except (KeyError, IndexError, TypeError):
+        return None
+    return text or None
+
+
+def _ai_complete(prompt, max_tokens=400):
+    """Ask a free LLM: Gemini first, Groq second. Returns (text,
+    provider) or (None, reason) with reason 'no_key' (no key set) or
+    'error' (both providers failed). Never raises, never leaks a key."""
+    text = _gemini_complete(prompt, max_tokens)
+    if text:
+        return text, "gemini"
+    text = _groq_complete(prompt, max_tokens)
+    if text:
+        return text, "groq"
+    if not GEMINI_API_KEY and not GROQ_API_KEY:
+        return None, "no_key"
+    return None, "error"
+
+
+def _shop_summary(db):
+    """Small shop snapshot for the AI assistant prompt: counts, low
+    stock (top 8), today's sales, top 5 sellers, expiring soon.
+    Aggregates only -- no customer names, phones or addresses."""
+    today = date.today().isoformat()
+    n_products = db.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+    n_low = db.execute(
+        "SELECT COUNT(*) FROM products WHERE qty > 0 AND qty < 10"
+    ).fetchone()[0]
+    n_out = db.execute("SELECT COUNT(*) FROM products WHERE qty <= 0").fetchone()[0]
+    low = db.execute(
+        "SELECT p_name, qty FROM products WHERE qty < 10 ORDER BY qty LIMIT 8"
+    ).fetchall()
+    today_n = db.execute(
+        "SELECT COUNT(*) FROM customer_orders WHERE order_date = ?", (today,)
+    ).fetchone()[0]
+    today_rev = db.execute(
+        "SELECT COALESCE(SUM(price*qty - COALESCE(discount,0)),0)"
+        " FROM customer_orders WHERE order_date = ?",
+        (today,),
+    ).fetchone()[0]
+    top = db.execute(
+        "SELECT p_name, SUM(qty) AS units FROM customer_orders"
+        " GROUP BY p_name ORDER BY units DESC LIMIT 5"
+    ).fetchall()
+    exp = db.execute(
+        "SELECT p_name, expiry_date FROM products WHERE expiry_date IS NOT NULL"
+        " AND expiry_date <= date('now', '+30 days') ORDER BY expiry_date LIMIT 5"
+    ).fetchall()
+    parts = [
+        "Products: %d total, %d low stock, %d out of stock." % (n_products, n_low, n_out),
+        "Low stock: " + (", ".join("%s (%d)" % (r["p_name"], r["qty"]) for r in low) or "none"),
+        "Today: %d orders, revenue Rs %.0f." % (today_n, today_rev),
+        "Top sellers: " + (", ".join("%s (%d)" % (r["p_name"], r["units"]) for r in top) or "none yet"),
+        "Expiring within 30 days: " + (", ".join("%s (%s)" % (r["p_name"], r["expiry_date"]) for r in exp) or "none"),
+    ]
+    return "\n".join(parts)
+
+
+def _assistant_prompt(summary, question):
+    return (
+        "You are a helpful shop assistant for a small Indian retail shop.\n"
+        "Answer in the same language the user asked in (Hindi, Hinglish or English), briefly, in plain words.\n"
+        "Use ONLY the shop data below -- never invent products, prices or sales numbers.\n"
+        "If the data does not answer the question, say so plainly.\n\n"
+        "SHOP DATA:\n" + summary + "\n\nUSER QUESTION: " + question
+    )
+
+
 @app.route("/api/product/by-code")
 @login_required
 def product_by_code():
@@ -6754,6 +7135,103 @@ def pincode_lookup_route(pincode):
     if result is None:
         return jsonify({"found": False, "pincode": pin})
     return jsonify({"found": True, "pincode": pin, **result})
+
+
+# ---------------------------------------------------------------------------
+# AI Assistant (free LLM) + description writer -- Gemini first, Groq
+# second, both free tiers, keys from env only. Without a key the page
+# still loads and explains (in Hinglish) how to get a free key; the
+# endpoints then answer {error: 'no_key'} instead of failing.
+# ---------------------------------------------------------------------------
+AI_NO_KEY_MSG = (
+    "AI key set nahi hai. Free Gemini key Google AI Studio se lein "
+    "(ai.google.dev, no card) aur Render mein GEMINI_API_KEY naam se "
+    "Environment Variable mein daalein — ya Groq ki free key "
+    "(console.groq.com) GROQ_API_KEY mein. Key lagte hi assistant "
+    "kaam karne lagega."
+)
+
+
+@app.route("/assistant")
+@login_required
+def assistant():
+    """AI Assistant chat page. The shop summary is computed fresh on
+    every question (in api_ai_chat), never stored. Without a key the
+    page shows the setup notice instead of a broken chat."""
+    ai_ready = bool(GEMINI_API_KEY or GROQ_API_KEY)
+    notice = (
+        '<div class="panel"><h3>AI Assistant — key chahiye</h3><p>%s</p></div>'
+        % AI_NO_KEY_MSG
+    ) if not ai_ready else ""
+    body = """
+<h2>AI Assistant</h2>
+<p class="hint">Apni dukaan ke baare mein sawal poochhein — low stock, aaj ki sale, sabse zyada bikne wale products. Jawab aapki dukaan ke asli data se aata hai.</p>
+__NOTICE__
+<div class="panel">
+  <div id="aiChatLog" style="display:flex;flex-direction:column;gap:10px;min-height:180px;max-height:420px;overflow-y:auto"></div>
+  <div style="display:flex;gap:8px;margin-top:12px">
+    <input id="aiChatInput" placeholder="Sawal likhein ya bol kar bolein..." autocomplete="off" style="flex:1;min-width:0">
+    <button type="button" class="btn btn-small btn-ghost ai-mic" data-voice-target="aiChatInput" data-voice-lang="hi-IN" title="Bol kar likhein"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
+    <button type="button" class="btn btn-small" id="aiChatSend">Bhejein</button>
+  </div>
+  <p class="hint" style="margin-top:8px">Aazma kar dekhein:
+    <button type="button" class="btn btn-small btn-ghost ai-chip">Kaun se products low stock mein hain?</button>
+    <button type="button" class="btn btn-small btn-ghost ai-chip">Aaj ki sale kitni hui?</button>
+    <button type="button" class="btn btn-small btn-ghost ai-chip">Sabse zyada bikne wale products kaun se hain?</button>
+  </p>
+  <p class="hint"><label><input type="checkbox" id="aiSpeakToggle"> Jawab bol kar sunayein (speaker)</label> <span class="voice-note"></span></p>
+</div>
+""" .replace("__NOTICE__", notice)
+    return page("AI Assistant", body + AI_SCRIPT, active="assistant")
+
+
+@app.route("/api/ai/chat", methods=["POST"])
+@login_required
+def api_ai_chat():
+    """Chat with the shop assistant. The prompt carries a small live
+    shop summary (counts, low stock, today's sales, top sellers) --
+    never the whole DB and never customer details. Reply capped at
+    ~400 tokens; errors are plain Hinglish, never raw API text."""
+    data = request.get_json(silent=True) or {}
+    q = str(data.get("message", "") or "").strip()
+    if not q:
+        return jsonify({"error": "message missing"}), 400
+    if len(q) > 500:
+        return jsonify({"error": "message too long (max 500 characters)"}), 400
+    db = get_db()
+    text, info = _ai_complete(_assistant_prompt(_shop_summary(db), q), max_tokens=400)
+    if text is None:
+        if info == "no_key":
+            return jsonify({"error": "no_key", "needs_key": True, "message": AI_NO_KEY_MSG})
+        return jsonify({"error": "ai_error", "message": "AI se jawab nahi mila — thodi der baad dobara koshish karein (free limit bhar gaya ho sakta hai)."})
+    return jsonify({"reply": text, "provider": info})
+
+
+@app.route("/api/ai/describe", methods=["POST"])
+@login_required
+def api_ai_describe():
+    """Write a short catalogue description for a product name. The
+    user reviews the text in the form before saving -- nothing is
+    saved by this endpoint."""
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name", "") or "").strip()
+    category = str(data.get("category", "") or "").strip()
+    if not name:
+        return jsonify({"error": "name missing"}), 400
+    if len(name) > 120:
+        return jsonify({"error": "name too long (max 120 characters)"}), 400
+    prompt = (
+        "Write a short 1-2 line product description for a small Indian shop catalogue, in simple English"
+        " (a Hindi touch is fine if natural). Product: %s. Category: %s. Keep it under 30 words,"
+        " no prices, no false claims, no emojis. Reply with ONLY the description."
+        % (name, category or "general")
+    )
+    text, info = _ai_complete(prompt, max_tokens=120)
+    if text is None:
+        if info == "no_key":
+            return jsonify({"error": "no_key", "needs_key": True, "message": AI_NO_KEY_MSG})
+        return jsonify({"error": "ai_error", "message": "AI se description nahi bani — thodi der baad dobara koshish karein."})
+    return jsonify({"description": text, "provider": info})
 
 
 def _audit_save_counts(db, aid):

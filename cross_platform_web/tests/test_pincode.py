@@ -317,10 +317,10 @@ class PinRouteTests(unittest.TestCase):
         self.assertEqual(row[0], "Aliganj, Lucknow, Uttar Pradesh")
 
     def test_route_count(self):
-        # 60 @app.route decorators + Flask's automatic static route
-        # = 61 url_map rules.
+        # 63 @app.route decorators + Flask's automatic static route
+        # = 64 url_map rules.
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 61)
+        self.assertEqual(len(rules), 64)
 
 
 if __name__ == "__main__":

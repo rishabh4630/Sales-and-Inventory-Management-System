@@ -7,7 +7,7 @@ the same barcode finds the product (found=True); the quick-added
 product can be billed and ordered; the modal HTML carries the
 quick-add form (name/price/stock/category/expiry + Save + Agla scan)
 on Billing/Orders/Products; the Add Product page Scan button is
-untouched; route count 60 decorators / 61 url_map rules.
+untouched; route count 63 decorators / 64 url_map rules.
 
 Honest limits this suite pins down: the modal flow (camera open,
 scan -> form fill -> Add -> cart) is JS in a real browser and is NOT
@@ -272,11 +272,11 @@ class QuickAddModalTests(unittest.TestCase):
         self.assertIn('data-scan-mode="addproduct"', html)
         self.assertIn("Barcode (EAN / GTIN, optional)", html)
 
-    def test_route_count_61(self):
+    def test_route_count_64(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 61)
+        self.assertEqual(len(rules), 64)
         decorators = len([r for r in rules])
-        self.assertEqual(decorators, 61)
+        self.assertEqual(decorators, 64)
 
     def test_no_duplicate_rules(self):
         seen = set()

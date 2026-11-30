@@ -117,6 +117,80 @@ expiry prefill as before; the price is never filled from a scan --
 see Label OCR below for the printed-MRP route. Parser tests:
 `tests/test_barcode_fill.js` (node).
 
+## AI features (free)
+
+100% free tiers only — no card, no subscription, no new Python
+dependency. Two kinds of features: ones that work with no key at all,
+and ones that need one free key.
+
+### No key needed
+
+- **Product photo (AI)** — Add Product and Edit Product have an
+  "AI se photo banao" button. It calls
+  [Pollinations.ai](https://pollinations.ai) legacy endpoint
+  (`image.pollinations.ai`, no key, no account) with a "clean product
+  photo on white background" prompt built from the product name and
+  category, shows a preview, and stores the chosen URL in the
+  product's `image_url` column (added by `_migrate()`, shown as a
+  thumbnail on the product row and on the printable labels page).
+  Free-tier facts: 1 new image per 45 seconds per IP (beyond that it
+  answers 402 with a Retry-After), max area 768×768 (we ask 512×512),
+  results are cached by URL, and every image carries a small
+  Pollinations logo in the corner. Honest limit: the photos are
+  AI-generated, not real photos of the actual product — check the
+  preview before saving.
+- **Voice** — mic buttons on the Products search box, the table
+  filter, the Add/Edit Product name field and the assistant chat box
+  use the browser-native Web Speech API (SpeechRecognition, no key,
+  no server change; Hindi + English), and assistant replies have a
+  "Sunayein" speaker button (SpeechSynthesis). The API feature-detects:
+  unsupported browsers hide the mic buttons and show a one-line note
+  ("Is browser me bol kar likhna nahi chalta — Chrome ya Edge use
+  karein"). Recognition works in Chrome/Edge/Safari/Firefox-desktop;
+  Chrome/Safari send the audio to the vendor's servers, and
+  recognition quality varies with accent and background noise.
+
+### Needs one free key (Gemini — or Groq as fallback)
+
+- **AI Assistant** — sidebar under INSIGHT, page `/assistant`, chat
+  box. Answers shop questions from the shop's own live data: product
+  counts, low-stock items (top 8), today's orders and revenue, top 5
+  sellers, products expiring within 30 days. Only that small summary
+  goes into the prompt — never the whole database and never customer
+  names, phones or addresses. Endpoint `POST /api/ai/chat` (login
+  required, 10 s timeout, reply capped, message max 500 chars).
+- **Product description writer** — "AI se likho" button on Add
+  Product and Edit Product: `POST /api/ai/describe` with
+  `{name, category}` fills the description field; the user reviews it
+  before saving (nothing is saved by the endpoint itself).
+
+Both use the same server helper (`_ai_complete` in `app.py`, urllib,
+no new dependency): **Gemini first** — `gemini-3.8-flash`, falling
+back to `gemini-3.5-flash-lite` (the current free-tier Flash models;
+`gemini-2.0-flash` / `gemini-2.5-flash` are deprecated for new projects
+from 1 Dec 2026, so they are not used) — **then Groq**
+(`openai/gpt-oss-20b`, OpenAI-compatible endpoint, free plan
+30 req/min, 1,000 req/day, 8,000 tokens/min). The key comes only from
+the environment — `GEMINI_API_KEY` (primary) or `GROQ_API_KEY`
+(fallback) — never in code, logs or responses. A free Gemini key
+comes from [Google AI Studio](https://aistudio.google.com) (sign in
+with Google, "Get API key", no card); a free Groq key from
+[console.groq.com](https://console.groq.com) (also no card). On
+Render: Dashboard → the service → Environment → add
+`GEMINI_API_KEY` (and redeploy). Without any key the assistant page
+still loads and explains this in Hinglish, and the endpoints answer
+`{error: "no_key"}` — the feature never breaks the rest of the app.
+Free-tier limits to expect: Gemini Flash is roughly a few requests a
+minute / ~20 a day on the free tier (varies per project, shown in AI
+Studio), so on a busy day the assistant can answer "free limit bhar
+gaya ho sakta hai" and Groq (if its key is set) takes over.
+
+Tests: `tests/test_ai.py` (mocked urlopen: Gemini success, 429 →
+Groq fallback, no-key, timeout, key never in any response;
+login-gating; image_url migration/save/labels; UI buttons) and
+`tests/test_ai_image_url.js` (node, pure URL builder). Route count
+is 64 (was 61): `/assistant`, `/api/ai/chat`, `/api/ai/describe`.
+
 ## Label OCR (Add Product)
 
 The Add Product form on the Products page has a "Label Photo se Bharo
