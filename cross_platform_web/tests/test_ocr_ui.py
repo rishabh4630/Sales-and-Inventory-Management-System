@@ -93,6 +93,28 @@ class OcrUiTests(unittest.TestCase):
         h2 = make_client().get("/orders").get_data(as_text=True)
         self.assertNotIn("Label Photo se Bharo (OCR)", h2)
 
+    def test_products_page_has_auto_add(self):
+        # Auto-add: checkbox (checked by default) + hint next to the
+        # OCR toolbar, the countdown note next to the Add Product
+        # button, the Roko affordance, and the pure autoAddReady
+        # function + the shared readiness check in the served page.
+        h = make_client().get("/products").get_data(as_text=True)
+        self.assertIn('id="autoAddChk" checked', h)
+        self.assertIn("Auto-add: label photo ke baad product khud add ho jaye", h)
+        self.assertIn("Sirf tab add hoga jab naam aur MRP (selling price) dono mil jayein", h)
+        self.assertIn("Roko", h)
+        self.assertIn('id="autoAddNote"', h)
+        self.assertIn("// BEGIN autoAddReady", h)
+        self.assertIn("// END autoAddReady", h)
+        self.assertIn("window.__maybeAutoAdd", h)
+        self.assertIn("Sab bhar gaya", h)
+        self.assertIn("MRP nahi mila", h)
+        # The auto-add submit is behind the countdown guard, and the
+        # checkbox is on the Products page only.
+        self.assertIn("autoAddSubmitted", h)
+        h2 = make_client().get("/orders").get_data(as_text=True)
+        self.assertNotIn('id="autoAddChk"', h2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

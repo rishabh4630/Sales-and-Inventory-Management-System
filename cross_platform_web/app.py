@@ -3673,6 +3673,15 @@ def delete_category(cat_id):
 # category, expiry -- saved via POST /api/product/quick-add, so the
 # product is added without leaving the page; in Billing it goes
 # straight into the cart and the modal stays open for the next scan.
+# Auto-add (Add Product form only): after fillAddForm() fills the form,
+# it calls window.__maybeAutoAdd() (defined by OCR_SCRIPT, which loads
+# after this script on the Products page). When the auto-add checkbox
+# is ticked and name + selling price + category are all present, a
+# 3-second countdown with a Roko button runs, then the form submits
+# itself. When the scan found an existing product (showFound
+# 'addproduct'), fillAddForm() is never called, so no auto-add happens.
+# Selling price is never invented: a scan alone has no price -- only
+# the OCR-printed MRP (or a price the user typed) can complete the form.
 # ---------------------------------------------------------------------------
 SCAN_SCRIPT = """
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
@@ -3932,6 +3941,13 @@ window.__scanCategories = __CATEGORIES_JSON__;
     setSelect('cat_id', vals.categoryId);
     setSelect('mesure', '', vals.unit ? UNIT_TEXTS[vals.unit] : null);
     setIfEmpty('p_desc', vals.desc);
+    // Auto-add check (Add Product form only): OCR_SCRIPT defines
+    // window.__maybeAutoAdd (guarded -- that script loads after this
+    // one). A scan alone has no price, so this submits only when naam
+    // + MRP + category are already in the form (MRP typed earlier or
+    // filled by label OCR). Existing products never reach here --
+    // showFound 'addproduct' does not call fillAddForm.
+    if (typeof window.__maybeAutoAdd === 'function') window.__maybeAutoAdd();
   }
   function lookupOnlineAdd(code, gtin, gs1Expiry) {
     var box = document.getElementById('scanOffResult');
@@ -4168,6 +4184,21 @@ window.__scanCategories = __CATEGORIES_JSON__;
 # keyword guess -- check it before saving. Cost price, supplier and
 # opening stock always stay manual. parseLabelText is PURE (no DOM) so
 # tests/test_ocr_parse.js can extract and test it on its own.
+# Auto-add: after the OCR handler fills the form (and after a scan fills
+# it via fillAddForm in SCAN_SCRIPT), window.__maybeAutoAdd() checks
+# the form with the PURE autoAddReady() (missing-field list; see its
+# markers -- tests/test_auto_add.js extracts it the same way). When
+# the "Auto-add" checkbox (id autoAddChk, checked by default) is ticked
+# and name + MRP (selling price) + category are all present, a
+# 3-second countdown with a Roko (cancel) button shows in the OCR
+# status line and next to the Add Product button, then the form submits
+# itself. Cancelling stops the timer and leaves the filled form for a
+# manual save; the guard flag stops any second submit. Honest limit:
+# auto-add runs ONLY when name and MRP are both present -- the selling
+# price comes ONLY from the printed MRP on the label (or a price the
+# user typed); if no MRP was read, nothing auto-adds, and the status
+# line names the missing field in Hinglish. The MRP price is only a
+# starting selling price -- Edit Product se badal sakte hain.
 # ---------------------------------------------------------------------------
 OCR_SCRIPT = """
 <script>
@@ -4282,6 +4313,101 @@ function parseLabelText(text, categories) {
 }
 // END parseLabelText
 
+// BEGIN autoAddReady
+function autoAddReady(vals) {
+  var missing = [];
+  vals = vals || {};
+  var name = vals.name == null ? '' : String(vals.name).trim();
+  if (!name) missing.push('name');
+  var price = Number(vals.sprice);
+  if (vals.sprice == null || vals.sprice === '' || isNaN(price) || price <= 0) missing.push('sprice');
+  var catId = vals.catId == null ? '' : String(vals.catId).trim();
+  if (!catId) missing.push('catId');
+  return missing;
+}
+// END autoAddReady
+// Exposed for SCAN_SCRIPT: fillAddForm() calls window.__maybeAutoAdd()
+// after a scan fills the Add Product form (OCR_SCRIPT loads after
+// SCAN_SCRIPT on the Products page, so the call is guarded there).
+window.autoAddReady = autoAddReady;
+
+(function () {
+  // Shared auto-add countdown for the Add Product form. Reads the live
+  // form (never invents a price), starts a cancellable 3-second
+  // countdown only when autoAddReady() finds nothing missing, and
+  // submits the form exactly once. Any earlier timer is cleared first.
+  var autoAddTimer = null;
+  var autoAddSubmitted = false;
+  function autoAddField(name) {
+    var form = document.querySelector('form[method="post"][action="/products"]');
+    if (!form) return null;
+    return form.querySelector('[name="' + name + '"]');
+  }
+  function autoAddSetStatus(html) {
+    var statusEl = document.getElementById('ocrStatus');
+    if (statusEl) statusEl.innerHTML = html;
+    var noteEl = document.getElementById('autoAddNote');
+    if (noteEl) noteEl.innerHTML = html;
+  }
+  function autoAddBindCancel() {
+    var btns = document.querySelectorAll('[data-auto-add-cancel]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].addEventListener('click', cancelAutoAdd);
+    }
+  }
+  function cancelAutoAdd() {
+    if (autoAddTimer) { clearInterval(autoAddTimer); autoAddTimer = null; }
+    autoAddSetStatus('Auto-add roka — form bhara hua hai, Add Product dabakar manually save karein.');
+    autoAddBindCancel();
+  }
+  function maybeAutoAdd() {
+    if (autoAddSubmitted) return;
+    var chk = document.getElementById('autoAddChk');
+    if (!chk || !chk.checked) return;
+    var form = document.querySelector('form[method="post"][action="/products"]');
+    if (!form) return;
+    var nameEl = autoAddField('p_name');
+    var priceEl = autoAddField('sprice');
+    var catEl = autoAddField('cat_id');
+    var missing = autoAddReady({
+      name: nameEl ? nameEl.value : '',
+      sprice: priceEl ? priceEl.value : '',
+      catId: catEl ? catEl.value : ''
+    });
+    if (missing.length) {
+      var msgs = [];
+      if (missing.indexOf('name') !== -1) msgs.push('Naam nahi mila — naam type karein.');
+      if (missing.indexOf('sprice') !== -1) msgs.push('MRP nahi mila — price manually bharein, phir Add Product dabayein.');
+      if (missing.indexOf('catId') !== -1) msgs.push('Category nahi mili — category chunein.');
+      autoAddSetStatus(msgs.join(' '));
+      autoAddBindCancel();
+      return;
+    }
+    if (autoAddTimer) { clearInterval(autoAddTimer); autoAddTimer = null; }
+    var secs = 3;
+    var roko = ' <button type="button" class="btn btn-small" data-auto-add-cancel>Roko</button>';
+    function render() {
+      autoAddSetStatus('Sab bhar gaya — ' + secs + ' second me product khud add ho raha hai.' + roko);
+      autoAddBindCancel();
+    }
+    render();
+    autoAddTimer = setInterval(function () {
+      secs -= 1;
+      if (secs <= 0) {
+        clearInterval(autoAddTimer);
+        autoAddTimer = null;
+        if (autoAddSubmitted) return;
+        autoAddSubmitted = true;
+        form.submit();
+        return;
+      }
+      render();
+    }, 1000);
+  }
+  window.__maybeAutoAdd = maybeAutoAdd;
+  window.__cancelAutoAdd = cancelAutoAdd;
+})();
+
   function setMesure(sel, unit) {
     if (!sel || !unit) return false;
     var opts = [];
@@ -4366,7 +4492,15 @@ function parseLabelText(text, categories) {
         var descEl = field('p_desc');
         if (parsed.desc && descEl && !descEl.value.trim()) { descEl.value = parsed.desc; done.push('Description'); }
         if (statusEl) {
-          if (done.length) statusEl.textContent = 'Bhar diya: ' + done.join(', ') + '. Check karke Add Product dabayein.';
+          if (done.length) {
+            statusEl.textContent = 'Bhar diya: ' + done.join(', ') + '. Check karke Add Product dabayein.';
+            // Auto-add: checkbox ticked + naam/MRP/category poore hon to
+            // 3-second countdown ke baad form khud submit hoga; kuch
+            // missing ho to maybeAutoAdd status me missing field batata
+            // hai aur kuch submit nahi hota. Checkbox unticked ho to
+            // ye kuch nahi karta -- upar wali "Check karke" line rehti hai.
+            if (typeof window.__maybeAutoAdd === 'function') window.__maybeAutoAdd();
+          }
           else statusEl.textContent = 'Label padh liya, par naam/MRP/expiry kuch bhar nahi paya — fields manually bharein.';
         }
       }).catch(function () {
@@ -4857,6 +4991,8 @@ def products():
     <button type="button" class="btn btn-small" id="ocrBtn">Label Photo se Bharo (OCR)</button>
     <input type="file" id="ocrFile" accept="image/*" capture="environment" style="display:none">
     <span id="ocrStatus" class="hint" role="status" style="margin-left:8px"></span>
+    <label style="display:block;margin-top:6px"><input type="checkbox" id="autoAddChk" checked> Auto-add: label photo ke baad product khud add ho jaye</label>
+    <p class="hint" style="margin:2px 0 0">Sirf tab add hoga jab naam aur MRP (selling price) dono mil jayein. Galat lage to 3 second me Roko dabayein — price printed MRP hota hai, Edit se badal sakte hain.</p>
     <details id="ocrRawWrap" style="margin-top:6px"><summary>OCR ne kya padha</summary><pre id="ocrRaw" style="white-space:pre-wrap"></pre></details>
   </div>
   <form method="post" action="/products"><div class="form-grid">
@@ -4872,7 +5008,7 @@ def products():
     <div class="field"><label>Expiry Date</label><input name="expiry_date" type="date" value="%s"></div>
     <div class="field"><label>Description</label><div style="display:flex;gap:8px"><input name="p_desc" placeholder="Optional" style="flex:1;min-width:0"><button type="button" class="btn btn-small ai-describe-btn">AI se likho</button></div></div>
     <div class="field"><label>Photo (AI / URL, optional)</label><div style="display:flex;gap:8px"><input name="image_url" placeholder="AI photo ka link" style="flex:1;min-width:0"><button type="button" class="btn btn-small ai-image-btn">AI se photo banao</button></div><img class="ai-img-preview" alt="" style="display:none;max-width:160px;max-height:160px;border-radius:8px;margin-top:6px"><div class="hint ai-img-note" style="display:none">Pollinations (free, no key) se bani photo — ek photo me 45 second tak lag sakte hain, aur corner me chhota logo hota hai. Pasand na aaye to dobara banayein ya link hata dein.</div></div>
-  </div><p id="aiStatus" class="hint" role="status"></p><button type="submit">Add Product</button></form>
+  </div><p id="aiStatus" class="hint" role="status"></p><button type="submit">Add Product</button><span id="autoAddNote" class="hint" role="status" style="margin-left:8px"></span></form>
 </div>
 %s
 """ % (
