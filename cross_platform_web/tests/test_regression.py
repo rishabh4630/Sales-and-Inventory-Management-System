@@ -86,7 +86,7 @@ def first_orderno():
 class RouteInventoryTests(unittest.TestCase):
     def test_route_count_61(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 61)
+        self.assertEqual(len(rules), 71)
 
     def test_no_duplicate_rules(self):
         seen = set()

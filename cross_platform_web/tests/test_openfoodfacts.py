@@ -235,7 +235,7 @@ class OffRouteTests(unittest.TestCase):
 
     def test_route_count(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 61)
+        self.assertEqual(len(rules), 71)
 
 
 if __name__ == "__main__":

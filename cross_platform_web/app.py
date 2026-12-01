@@ -51,7 +51,7 @@ import zlib
 from datetime import date, timedelta
 from functools import wraps
 
-from flask import Flask, flash, g, jsonify, redirect, render_template_string, request, send_file, session, url_for
+from flask import Flask, flash, g, has_request_context, jsonify, redirect, render_template_string, request, send_file, session, url_for
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1778,7 +1778,7 @@ I18N = {
     "en": {
         "dashboard": "Dashboard", "new_sale": "New Sale", "billing": "Billing", "sales_history": "Sales History",
         "invoices": "Invoices", "returns": "Returns & Refunds", "products": "Products",
-        "categories": "Categories", "stock_alerts": "Stock Alerts", "stock_audit": "Stock Audit", "all_orders": "All Orders",
+        "categories": "Categories", "stock_alerts": "Stock Alerts", "stock_audit": "Stock Audit", "reorder": "Reorder List", "scan_add": "Scan & Add", "all_orders": "All Orders",
         "deliveries": "Deliveries", "customers": "Customers", "suppliers": "Suppliers",
         "employees": "Employees", "purchase": "Purchase", "supplier_orders": "Supplier Orders",
         "shop_expenses": "Shop Expenses", "reports": "Reports & Analytics",
@@ -1796,7 +1796,7 @@ I18N = {
     "hi": {
         "dashboard": "\u0921\u0948\u0936\u092c\u094b\u0930\u094d\u0921", "new_sale": "\u0928\u0908 \u092c\u093f\u0915\u094d\u0930\u0940", "billing": "\u092c\u093f\u0932\u093f\u0902\u0917", "sales_history": "\u092c\u093f\u0915\u094d\u0930\u0940 \u0907\u0924\u093f\u0939\u093e\u0938",
         "invoices": "\u092c\u093f\u0932", "returns": "\u0935\u093e\u092a\u0938\u0940 \u0914\u0930 \u0930\u093f\u092b\u0902\u0921", "products": "\u0909\u0924\u094d\u092a\u093e\u0926",
-        "categories": "\u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901", "stock_alerts": "\u0938\u094d\u091f\u0949\u0915 \u091a\u0947\u0924\u093e\u0935\u0928\u0940", "stock_audit": "\u0938\u094d\u091f\u0949\u0915 \u0911\u0921\u093f\u091f", "all_orders": "\u0938\u092d\u0940 \u0911\u0930\u094d\u0921\u0930",
+        "categories": "\u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901", "stock_alerts": "\u0938\u094d\u091f\u0949\u0915 \u091a\u0947\u0924\u093e\u0935\u0928\u0940", "stock_audit": "\u0938\u094d\u091f\u0949\u0915 \u0911\u0921\u093f\u091f", "reorder": "\u092b\u093f\u0930 \u0938\u0947 \u092e\u0901\u0917\u093e\u090f\u0901", "scan_add": "\u0938\u094d\u0915\u0948\u0928 \u0914\u0930 \u091c\u094b\u0921\u093c\u0947\u0902", "all_orders": "\u0938\u092d\u0940 \u0911\u0930\u094d\u0921\u0930",
         "deliveries": "\u0921\u093f\u0932\u0940\u0935\u0930\u0940", "customers": "\u0917\u094d\u0930\u093e\u0939\u0915", "suppliers": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e",
         "employees": "\u0915\u0930\u094d\u092e\u091a\u093e\u0930\u0940", "purchase": "\u0916\u0930\u0940\u0926", "supplier_orders": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e \u0911\u0930\u094d\u0921\u0930",
         "shop_expenses": "\u0926\u0941\u0915\u093e\u0928 \u0915\u0947 \u0916\u0930\u094d\u091a", "reports": "\u0930\u093f\u092a\u094b\u0930\u094d\u091f \u0914\u0930 \u0935\u093f\u0936\u094d\u0932\u0947\u0937\u0923",
@@ -2153,14 +2153,13 @@ LAYOUT = """
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#16365c">
+<meta name="theme-color" content="#0b1020">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <title>Sales and Inventory - {{ title }}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/core@1.3.2/dist/css/tabler.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
 <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -2174,10 +2173,10 @@ LAYOUT = """
   --ink-soft: #334155;
   --muted: #64748b;
   --line: #e6e9f2;
-  --brand-1: #1d4ed8;
-  --brand-2: #16365c;
-  --brand-grad: linear-gradient(135deg, #1d4ed8 0%, #16365c 100%);
-  --ring: rgba(29, 78, 216, .16);
+  --brand-1: #4f46e5;
+  --brand-2: #312e81;
+  --brand-grad: linear-gradient(135deg, #4f46e5 0%, #312e81 100%);
+  --ring: rgba(79, 70, 229, .16);
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, .05);
   --shadow-md: 0 1px 2px rgba(15, 23, 42, .05), 0 8px 24px rgba(15, 23, 42, .06);
   --shadow-lg: 0 2px 4px rgba(15, 23, 42, .06), 0 20px 48px rgba(15, 23, 42, .12);
@@ -2193,7 +2192,7 @@ LAYOUT = """
   --ink-soft: #cbd5e1;
   --muted: #94a3b8;
   --line: #2e3d5c;
-  --ring: rgba(96, 165, 250, .28);
+  --ring: rgba(165, 180, 252, .28);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35);
   --shadow-md: 0 1px 2px rgba(0, 0, 0, .35), 0 8px 24px rgba(0, 0, 0, .4);
   --shadow-lg: 0 2px 4px rgba(0, 0, 0, .4), 0 20px 48px rgba(0, 0, 0, .5);
@@ -2226,18 +2225,18 @@ a:hover { text-decoration: underline; }
 /* ---------- shell ---------- */
 .layout { display: flex; min-height: 100vh; }
 .sidebar { width: 256px; flex-shrink: 0; background: linear-gradient(180deg, #0a1a33 0%, #0f2440 55%, #12294d 100%); color: #e2e8f0; padding: 22px 16px 20px; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; overflow-y: auto; }
-.sidebar::before { content: ""; position: absolute; top: -90px; left: -40px; width: 340px; height: 260px; background: radial-gradient(closest-side, rgba(37, 99, 235, .38), rgba(29, 78, 216, .14) 55%, transparent 75%); pointer-events: none; }
+.sidebar::before { content: ""; position: absolute; top: -90px; left: -40px; width: 340px; height: 260px; background: radial-gradient(closest-side, rgba(99, 102, 241, .38), rgba(79, 70, 229, .14) 55%, transparent 75%); pointer-events: none; }
 .sidebar > * { position: relative; z-index: 1; }
 .brand { display: flex; align-items: center; gap: 12px; padding: 2px 8px 20px; border-bottom: 1px solid rgba(255, 255, 255, .08); margin-bottom: 18px; }
-.brand-mark { width: 42px; height: 42px; flex-shrink: 0; border-radius: 12px; background: var(--brand-grad); display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 800; color: #fff; box-shadow: 0 6px 16px rgba(29, 78, 216, .45); }
+.brand-mark { width: 42px; height: 42px; flex-shrink: 0; border-radius: 12px; background: var(--brand-grad); display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 800; color: #fff; box-shadow: 0 6px 16px rgba(79, 70, 229, .45); }
 .brand-name { font-family: var(--font-display); font-size: 15.5px; font-weight: 700; color: #fff; line-height: 1.25; letter-spacing: -.01em; }
-.brand-sub { font-size: 10.5px; font-weight: 600; letter-spacing: .14em; color: #60a5fa; text-transform: uppercase; margin-top: 2px; }
+.brand-sub { font-size: 10.5px; font-weight: 600; letter-spacing: .14em; color: #a5b4fc; text-transform: uppercase; margin-top: 2px; }
 .sidebar h3 { font-size: 10.5px; font-weight: 700; letter-spacing: .14em; color: #7c8aa5; padding: 18px 12px 8px; }
 .sidebar a { display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin: 1px 0; color: #cbd5e1; font-size: 14px; font-weight: 500; text-decoration: none; border-radius: 10px; transition: background .18s ease, color .18s ease, box-shadow .18s ease; }
 .sidebar a svg { width: 17px; height: 17px; flex-shrink: 0; color: #7c8aa5; transition: color .18s ease; }
 .sidebar a:hover svg { color: #fff; }
 .sidebar a:hover { background: rgba(255, 255, 255, .06); color: #fff; text-decoration: none; }
-.sidebar a.active { background: var(--brand-grad); color: #fff; box-shadow: 0 4px 14px rgba(29, 78, 216, .45), 0 0 0 1px rgba(96, 165, 250, .35), 0 0 26px rgba(37, 99, 235, .35); }
+.sidebar a.active { background: var(--brand-grad); color: #fff; box-shadow: 0 4px 14px rgba(79, 70, 229, .45), 0 0 0 1px rgba(165, 180, 252, .35), 0 0 26px rgba(99, 102, 241, .35); }
 .sidebar a.active svg { color: #fff; }
 .sidebar .side-foot { margin-top: auto; padding: 16px 12px 0; font-size: 11.5px; line-height: 1.5; color: #64748b; border-top: 1px solid rgba(255, 255, 255, .08); }
 
@@ -2274,13 +2273,13 @@ a:hover { text-decoration: underline; }
 .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px 20px 18px; box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 10px 28px rgba(15, 23, 42, .06); position: relative; overflow: hidden; transition: transform .2s ease, box-shadow .2s ease; }
 .card::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 4px; background: var(--brand-grad); }
-.card.c1::before { background: linear-gradient(90deg, #1d4ed8, #16365c); }
+.card.c1::before { background: linear-gradient(90deg, #4f46e5, #312e81); }
 .card.c2::before { background: linear-gradient(90deg, #0284c7, #06b6d4); }
 .card.c3::before { background: linear-gradient(90deg, #d97706, #f59e0b); }
 .card.c4::before { background: linear-gradient(90deg, #e11d48, #f43f5e); }
 .card-ico { width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; color: #fff; margin-bottom: 14px; box-shadow: 0 6px 14px rgba(15, 23, 42, .18); }
 .card-ico svg { width: 20px; height: 20px; }
-.card.c1 .card-ico { background: linear-gradient(135deg, #1d4ed8, #16365c); }
+.card.c1 .card-ico { background: linear-gradient(135deg, #4f46e5, #312e81); }
 .card.c2 .card-ico { background: linear-gradient(135deg, #0284c7, #06b6d4); }
 .card.c3 .card-ico { background: linear-gradient(135deg, #d97706, #f59e0b); }
 .card.c4 .card-ico { background: linear-gradient(135deg, #e11d48, #f43f5e); }
@@ -2318,10 +2317,10 @@ tbody tr:hover td { background: #f5f7ff; }
 input, select { padding: 10px 12px; border: 1px solid #d7dce6; border-radius: 10px; font-size: 14px; font-family: inherit; color: var(--ink); background: #fff; transition: border-color .18s ease, box-shadow .18s ease; }
 input[type=hidden] { display: none !important; }
 input:focus, select:focus { outline: none; border-color: var(--brand-1); box-shadow: 0 0 0 3px var(--ring); }
-button, .btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 11px 20px; border: none; border-radius: 10px; font-size: 14px; font-weight: 600; line-height: 1.25; font-family: inherit; cursor: pointer; background: var(--brand-grad); color: #fff; text-decoration: none; box-shadow: 0 4px 12px rgba(29, 78, 216, .28); transition: transform .18s ease, box-shadow .18s ease, filter .18s ease; }
+button, .btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 11px 20px; border: none; border-radius: 10px; font-size: 14px; font-weight: 600; line-height: 1.25; font-family: inherit; cursor: pointer; background: var(--brand-grad); color: #fff; text-decoration: none; box-shadow: 0 4px 12px rgba(79, 70, 229, .28); transition: transform .18s ease, box-shadow .18s ease, filter .18s ease; }
 button::after, .btn::after { content: ""; position: absolute; top: 0; left: -80%; width: 45%; height: 100%; background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .35), transparent); transform: skewX(-20deg); transition: left .5s ease; pointer-events: none; }
 button:hover::after, .btn:hover::after { left: 135%; }
-button:hover, .btn:hover { filter: brightness(1.06); transform: translateY(-1px); box-shadow: 0 6px 16px rgba(29, 78, 216, .34); text-decoration: none; }
+button:hover, .btn:hover { filter: brightness(1.06); transform: translateY(-1px); box-shadow: 0 6px 16px rgba(79, 70, 229, .34); text-decoration: none; }
 .btn-small { padding: 7px 12px; font-size: 13px; box-shadow: none; }
 .btn-danger { background: #fee2e2; color: #991b1b; box-shadow: none; }
 .btn-danger:hover { background: #fecaca; box-shadow: none; }
@@ -2340,7 +2339,7 @@ label input { margin-top: 6px; width: 100%; }
 
 /* ---------- login / auth ---------- */
 .auth-wrap { display: grid; grid-template-columns: 1fr 1.15fr; max-width: 1020px; margin: 26px auto 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; box-shadow: var(--shadow-lg); }
-.auth-brand { position: relative; overflow: hidden; background: linear-gradient(150deg, #0a1a33 0%, #16365c 52%, #1d4ed8 100%); color: #fff; padding: 46px 40px; display: flex; flex-direction: column; justify-content: center; }
+.auth-brand { position: relative; overflow: hidden; background: linear-gradient(150deg, #0a1a33 0%, #312e81 52%, #4f46e5 100%); color: #fff; padding: 46px 40px; display: flex; flex-direction: column; justify-content: center; }
 .auth-brand::before { content: ""; position: absolute; top: -70px; right: -70px; width: 280px; height: 280px; border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 255, 255, .3), transparent 70%); pointer-events: none; }
 .auth-brand::after { content: ""; position: absolute; inset: 0; background-image: radial-gradient(rgba(255, 255, 255, .13) 1px, transparent 1.4px); background-size: 22px 22px; opacity: .35; pointer-events: none; }
 .auth-brand > * { position: relative; z-index: 1; }
@@ -2358,8 +2357,8 @@ label input { margin-top: 6px; width: 100%; }
 
 /* ---------- enterprise additions ---------- */
 .cards-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
-.kpi-dark { background: linear-gradient(160deg, #0f2440 0%, #16365c 100%); color: #fff; border: 1px solid #1e3a5f; }
-.kpi-dark::before { background: linear-gradient(90deg, #3b82f6, #60a5fa); }
+.kpi-dark { background: linear-gradient(160deg, #0f2440 0%, #312e81 100%); color: #fff; border: 1px solid #1e3a5f; }
+.kpi-dark::before { background: linear-gradient(90deg, #6366f1, #a5b4fc); }
 .kpi-dark .num { color: #fff; }
 .kpi-dark .lbl { color: #93c5fd; }
 .kpi-dark .cap { color: #7c8aa5; }
@@ -2383,11 +2382,11 @@ label input { margin-top: 6px; width: 100%; }
 .rail-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
 .rail-row:last-child { border-bottom: none; }
 .rail-row .muted { font-size: 13px; }
-.insight-strip { background: linear-gradient(160deg, #0f2440 0%, #16365c 100%); color: #e2e8f0; border: 1px solid #1e3a5f; }
+.insight-strip { background: linear-gradient(160deg, #0f2440 0%, #312e81 100%); color: #e2e8f0; border: 1px solid #1e3a5f; }
 .insight-strip h3 { color: #fff; }
 .insight-strip ul { list-style: none; display: grid; gap: 11px; margin-top: 4px; }
 .insight-strip li { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.5; color: #cbd5e1; }
-.insight-strip li::before { content: "\2713"; flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; background: rgba(96, 165, 250, .25); color: #bfdbfe; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
+.insight-strip li::before { content: "\2713"; flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; background: rgba(165, 180, 252, .25); color: #bfdbfe; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
 .stock-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: #f1f5f9; margin: 8px 0 12px; }
 .stock-bar span { display: block; height: 100%; }
 .seg-in { background: #22c55e; } .seg-low { background: #f59e0b; } .seg-out { background: #ef4444; }
@@ -2412,11 +2411,11 @@ th.sortable:hover { color: var(--ink); }
 .tl-step:last-child::before { display: none; }
 .tl-dot { position: absolute; left: 0; top: 1px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); background: var(--surface); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--muted); }
 .tl-step.done .tl-dot { background: var(--brand-1); border-color: var(--brand-1); color: #fff; }
-.tl-step.current .tl-dot { border-color: var(--brand-1); box-shadow: 0 0 0 4px rgba(29, 78, 216, .15); color: var(--brand-1); }
+.tl-step.current .tl-dot { border-color: var(--brand-1); box-shadow: 0 0 0 4px rgba(79, 70, 229, .15); color: var(--brand-1); }
 .tl-step.todo { opacity: .55; }
 .tl-title { font-weight: 700; font-size: 14px; }
 .tl-date { font-size: 12.5px; color: var(--muted); }
-.initial-tile { width: 40px; height: 40px; border-radius: 10px; background: linear-gradient(135deg, #1d4ed8, #16365c); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; flex-shrink: 0; }
+.initial-tile { width: 40px; height: 40px; border-radius: 10px; background: linear-gradient(135deg, #4f46e5, #312e81); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; flex-shrink: 0; }
 .filter-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
 .chip { padding: 6px 13px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; font-weight: 600; color: var(--ink-soft); cursor: pointer; }
 .chip.active { background: var(--brand-1); border-color: var(--brand-1); color: #fff; }
@@ -2510,8 +2509,487 @@ th.sortable:hover { color: var(--ink); }
 .scan-stock-form .field { flex: 1; min-width: 120px; }
 .scan-stock-form button { margin: 0; }
 @media (max-width: 480px) { .scan-modal { padding: 10px; } .scan-card { padding: 14px; } }
+/* =====================================================================
+   PREMIUM THEME  (v3) -- layered over the base styles above.
+   Midnight sidebar, indigo accent, glass topbar, soft depth.
+   ===================================================================== */
+:root {
+  --bg: #f4f5fa;
+  --surface: #ffffff;
+  --surface-2: #f8f9fd;
+  --ink: #0b1020;
+  --ink-soft: #343b52;
+  --muted: #6b7390;
+  --line: #e6e8f2;
+  --brand-1: #4f46e5;
+  --brand-2: #312e81;
+  --brand-grad: linear-gradient(135deg, #6366f1 0%, #4f46e5 48%, #3730a3 100%);
+  --gold: #f2b84b;
+  --ring: rgba(79, 70, 229, .18);
+  --radius: 18px;
+  --shadow-sm: 0 1px 2px rgba(16, 24, 64, .05);
+  --shadow-md: 0 1px 2px rgba(16, 24, 64, .04), 0 10px 30px rgba(16, 24, 64, .07);
+  --shadow-lg: 0 4px 8px rgba(16, 24, 64, .06), 0 24px 56px rgba(16, 24, 64, .14);
+  --font-display: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+}
+[data-theme="dark"] {
+  --bg: #080c18;
+  --surface: #101731;
+  --surface-2: #151d3b;
+  --ink: #eef1fb;
+  --ink-soft: #c9cfe6;
+  --muted: #8f98b8;
+  --line: #222c4d;
+  --ring: rgba(129, 140, 248, .32);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
+  --shadow-md: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .45);
+  --shadow-lg: 0 4px 8px rgba(0, 0, 0, .45), 0 24px 56px rgba(0, 0, 0, .6);
+}
+html { scroll-behavior: smooth; }
+body {
+  background:
+    radial-gradient(900px 480px at 85% -8%, rgba(99, 102, 241, .10), transparent 60%),
+    radial-gradient(700px 420px at 10% 0%, rgba(242, 184, 75, .06), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+[data-theme="dark"] body {
+  background:
+    radial-gradient(900px 480px at 85% -8%, rgba(99, 102, 241, .16), transparent 60%),
+    radial-gradient(700px 420px at 10% 0%, rgba(242, 184, 75, .04), transparent 60%),
+    var(--bg);
+}
+::selection { background: rgba(99, 102, 241, .28); }
+* { scrollbar-width: thin; scrollbar-color: rgba(120, 128, 170, .45) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(120, 128, 170, .4); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+:focus-visible { outline: 2px solid var(--brand-1); outline-offset: 2px; }
+
+/* ---------- sidebar ---------- */
+.sidebar {
+  width: 268px;
+  background:
+    radial-gradient(420px 260px at 0% 0%, rgba(99, 102, 241, .30), transparent 70%),
+    radial-gradient(360px 240px at 100% 100%, rgba(242, 184, 75, .10), transparent 70%),
+    linear-gradient(180deg, #0a0f24 0%, #0b1130 60%, #0d1438 100%);
+  border-right: 1px solid rgba(255, 255, 255, .05);
+  padding: 20px 14px 16px;
+  transition: transform .28s cubic-bezier(.2, .8, .2, 1), margin .28s cubic-bezier(.2, .8, .2, 1);
+}
+.sidebar::before { display: none; }
+.main { width: calc(100% - 268px); }
+.brand { padding: 4px 8px 20px; }
+.brand-mark {
+  background: linear-gradient(135deg, #818cf8, #4f46e5 55%, #3730a3);
+  box-shadow: 0 8px 22px rgba(79, 70, 229, .5), inset 0 1px 0 rgba(255, 255, 255, .35);
+  font-family: var(--font-display);
+}
+.brand-name { font-family: var(--font-display); letter-spacing: -.02em; }
+.brand-sub { color: var(--gold); letter-spacing: .2em; font-size: 9.5px; }
+.sidebar h3 { color: #6b76a0; font-size: 10px; letter-spacing: .18em; padding: 20px 12px 7px; }
+.sidebar a { color: #b6bedb; border-radius: 11px; padding: 8.5px 12px; position: relative; }
+.sidebar a svg { color: #6b76a0; }
+.sidebar a:hover { background: rgba(255, 255, 255, .06); color: #fff; }
+.sidebar a:hover svg { color: #c7d0ff; }
+.sidebar a.active {
+  background: linear-gradient(90deg, rgba(99, 102, 241, .34), rgba(99, 102, 241, .12));
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(165, 180, 252, .22);
+}
+.sidebar a.active::before { content: ""; position: absolute; left: -14px; top: 9px; bottom: 9px; width: 4px; border-radius: 0 4px 4px 0; background: var(--gold); box-shadow: 0 0 12px rgba(242, 184, 75, .7); }
+.sidebar a.active svg { color: #c7d0ff; }
+.sidebar .side-foot { color: #6b76a0; border-top-color: rgba(255, 255, 255, .07); }
+.nav-overlay { display: none; }
+
+/* ---------- topbar ---------- */
+.topbar { height: 66px; background: rgba(255, 255, 255, .72); backdrop-filter: saturate(160%) blur(16px); -webkit-backdrop-filter: saturate(160%) blur(16px); border-bottom: 1px solid rgba(16, 24, 64, .06); gap: 12px; }
+[data-theme="dark"] .topbar { background: rgba(10, 15, 36, .72); border-bottom-color: rgba(255, 255, 255, .06); }
+.icon-btn { width: 38px; height: 38px; padding: 0; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; background: var(--surface); color: var(--ink-soft); border: 1px solid var(--line); box-shadow: none; flex-shrink: 0; cursor: pointer; }
+.icon-btn:hover { transform: none; filter: none; border-color: var(--brand-1); color: var(--brand-1); box-shadow: 0 0 0 3px var(--ring); }
+.icon-btn::after { display: none; }
+.icon-btn svg { width: 18px; height: 18px; flex-shrink: 0; }
+.bell, .theme-toggle { width: 38px; height: 38px; padding: 0; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-soft); box-shadow: none; }
+.bell:hover, .theme-toggle:hover { transform: none; filter: none; border-color: var(--brand-1); color: var(--brand-1); box-shadow: 0 0 0 3px var(--ring); }
+.theme-toggle::after { display: none; }
+.bell svg, .theme-toggle svg { width: 18px; height: 18px; flex-shrink: 0; }
+.bell-badge { border-color: var(--surface); background: linear-gradient(135deg, #f43f5e, #e11d48); }
+.top-search { background: var(--surface); border-radius: 12px; width: 300px; padding: 7px 8px 7px 13px; }
+.top-search input { color: var(--ink); }
+.kbd { font: 600 11px/1 var(--font-display); color: var(--muted); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 4px 6px; background: var(--surface-2); white-space: nowrap; flex-shrink: 0; }
+.topbar .crumb { font-weight: 500; }
+.topbar .crumb b { font-family: var(--font-display); }
+.lang-toggle { border-radius: 12px; background: var(--surface); padding: 8px 13px; }
+.user-chip { display: flex; align-items: center; gap: 10px; padding: 4px 12px 4px 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
+.user-avatar { margin: 0; width: 32px; height: 32px; line-height: 32px; background: linear-gradient(135deg, #f2b84b, #e08a1e); color: #3b2300; font-family: var(--font-display); box-shadow: 0 4px 10px rgba(224, 138, 30, .35); }
+.topbar .user { font-weight: 600; color: var(--ink); line-height: 1.2; }
+.topbar .user small { font-weight: 500; font-size: 11px; }
+
+/* ---------- content ---------- */
+.content { width: 100%; min-width: 0; max-width: 1240px; padding: 30px 32px 20px; animation: pageIn .45s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes pageIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.main h2 { font-size: 28px; letter-spacing: -.03em; margin-bottom: 6px; }
+.hint { font-size: 14px; }
+.page-foot { opacity: .7; font-size: 12px; }
+
+/* ---------- cards / panels ---------- */
+.card, .panel { border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-md); }
+.panel { padding: 22px 24px; }
+.panel h3 { font-size: 16px; }
+.card::before { height: 3px; }
+.card.c1::before { background: linear-gradient(90deg, #6366f1, #4338ca); }
+.card.c2::before { background: linear-gradient(90deg, #0ea5e9, #22d3ee); }
+.card.c3::before { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+.card.c4::before { background: linear-gradient(90deg, #f43f5e, #fb7185); }
+.card.c1 .card-ico { background: linear-gradient(135deg, #6366f1, #4338ca); }
+.card .num { letter-spacing: -.035em; }
+.card:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); }
+.card-ico { border-radius: 13px; }
+.kpi-dark {
+  background:
+    radial-gradient(240px 160px at 100% 0%, rgba(99, 102, 241, .45), transparent 70%),
+    linear-gradient(160deg, #11183d 0%, #1b1f5c 100%);
+  border: 1px solid rgba(165, 180, 252, .16);
+  box-shadow: 0 14px 34px rgba(30, 27, 90, .30);
+}
+.kpi-dark::before { background: linear-gradient(90deg, var(--gold), #fde68a); }
+.kpi-dark .lbl { color: #c7d0ff; }
+.kpi-dark .cap { color: #98a2d4; }
+.insight-strip { background: radial-gradient(260px 160px at 100% 0%, rgba(99, 102, 241, .4), transparent 70%), linear-gradient(160deg, #11183d 0%, #1b1f5c 100%); border-color: rgba(165, 180, 252, .16); }
+[data-theme="dark"] .card, [data-theme="dark"] .panel { background: var(--surface); }
+[data-theme="dark"] .kpi-dark { background: radial-gradient(240px 160px at 100% 0%, rgba(99, 102, 241, .4), transparent 70%), linear-gradient(160deg, #141c47 0%, #1d2166 100%); }
+[data-theme="dark"] .wow.flat { background: rgba(255, 255, 255, .1); color: #c9cfe6; }
+[data-theme="dark"] .stock-bar, [data-theme="dark"] .status-bar { background: #1b2447; }
+.qa-btn { border-radius: 13px; padding: 10px 15px; }
+.qa-btn:hover { border-color: var(--brand-1); color: var(--brand-1); }
+
+/* ---------- tables ---------- */
+table { font-size: 14px; }
+th { background: var(--surface-2); color: var(--muted); font-size: 10.5px; letter-spacing: .09em; padding: 11px 12px; border-bottom: 1px solid var(--line); }
+td { padding: 12px; }
+tbody tr, tr { transition: background .15s ease; }
+tbody tr:hover td { background: rgba(99, 102, 241, .055); }
+[data-theme="dark"] th { background: var(--surface-2); }
+[data-theme="dark"] tbody tr:hover td { background: rgba(129, 140, 248, .09); }
+tr[data-detail] { cursor: pointer; }
+.badge { padding: 4px 11px; font-size: 11.5px; letter-spacing: .01em; }
+.badge-green { background: #e3f8ec; color: #11743b; }
+.badge-amber { background: #fff1d6; color: #9a5b00; }
+.badge-red { background: #ffe3e6; color: #b4172f; }
+.badge-blue { background: #e4e8ff; color: #3a3fc4; }
+[data-theme="dark"] .badge-green { background: rgba(34, 197, 94, .16); color: #86efac; }
+[data-theme="dark"] .badge-amber { background: rgba(245, 158, 11, .18); color: #fcd34d; }
+[data-theme="dark"] .badge-red { background: rgba(244, 63, 94, .2); color: #fda4af; }
+[data-theme="dark"] .badge-blue { background: rgba(99, 102, 241, .24); color: #c7d0ff; }
+.code-cell { white-space: nowrap; }
+.code-cell svg { max-width: 120px; max-height: 44px; vertical-align: middle; }
+.code-cell .qr { width: 44px; height: 44px; vertical-align: middle; margin-left: 8px; }
+.code-cell .qr canvas, .code-cell .qr img { width: 44px !important; height: 44px !important; }
+td img { vertical-align: middle; }
+
+/* ---------- forms & buttons ---------- */
+input, select, textarea { border-radius: 12px; border: 1px solid #d9dcea; background: var(--surface); padding: 10px 13px; }
+textarea { font-family: inherit; font-size: 14px; color: var(--ink); }
+input::placeholder { color: #9aa1bb; }
+[data-theme="dark"] input, [data-theme="dark"] select, [data-theme="dark"] textarea { background: #0c1228; border-color: #252f55; color: var(--ink); }
+[data-theme="dark"] .top-search, [data-theme="dark"] .lang-toggle, [data-theme="dark"] .bell, [data-theme="dark"] .theme-toggle, [data-theme="dark"] .user-chip, [data-theme="dark"] .icon-btn { background: var(--surface); }
+[data-theme="dark"] .top-search input { background: transparent; }
+input[type=checkbox], input[type=radio] { width: auto; accent-color: var(--brand-1); }
+button, .btn { border-radius: 12px; background: var(--brand-grad); box-shadow: 0 6px 16px rgba(79, 70, 229, .32), inset 0 1px 0 rgba(255, 255, 255, .22); letter-spacing: .005em; }
+button:hover, .btn:hover { box-shadow: 0 10px 22px rgba(79, 70, 229, .38), inset 0 1px 0 rgba(255, 255, 255, .25); }
+button:active, .btn:active { transform: translateY(0); filter: brightness(.97); }
+.btn-small { padding: 8px 14px; border-radius: 10px; }
+.btn-ghost { background: var(--surface); color: var(--ink-soft); border: 1px solid var(--line); box-shadow: none; }
+.btn-ghost:hover { background: var(--surface-2); border-color: var(--brand-1); color: var(--brand-1); box-shadow: none; }
+.btn-danger { background: #ffe9ec; color: #b4172f; }
+.btn-danger:hover { background: #ffd5db; }
+[data-theme="dark"] .btn-danger { background: rgba(244, 63, 94, .18); color: #fda4af; }
+[data-theme="dark"] .btn-danger:hover { background: rgba(244, 63, 94, .3); }
+.btn-ghost::after, .btn-danger::after { display: none; }
+.pager-btn { border-radius: 10px; }
+
+/* ---------- chips / pager ---------- */
+.filter-chips { gap: 8px; margin: 4px 0 12px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; border-radius: 999px; font-size: 13px; color: var(--ink-soft); text-decoration: none; transition: all .16s ease; }
+.chip b { font-size: 11.5px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+.chip:hover { border-color: var(--brand-1); color: var(--brand-1); text-decoration: none; }
+.chip.active { background: var(--brand-grad); border-color: transparent; color: #fff; box-shadow: 0 6px 14px rgba(79, 70, 229, .3); }
+.chip.active b { background: rgba(255, 255, 255, .2); border-color: transparent; color: #fff; }
+.srv-pager { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 14px 2px 0; font-size: 13px; }
+.pg-links { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pg { min-width: 34px; height: 34px; padding: 0 11px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink-soft); font-weight: 600; text-decoration: none; transition: all .16s ease; }
+.pg:hover { border-color: var(--brand-1); color: var(--brand-1); text-decoration: none; }
+.pg.on { background: var(--brand-grad); color: #fff; border-color: transparent; box-shadow: 0 6px 14px rgba(79, 70, 229, .3); }
+.pg-gap { color: var(--muted); padding: 0 2px; }
+.stock-bar { height: 8px; }
+
+/* ---------- toasts (flash messages) ---------- */
+.flash { display: none; }
+.toasts { position: fixed; top: 78px; right: 22px; z-index: 120; display: flex; flex-direction: column; gap: 10px; width: min(380px, calc(100vw - 32px)); pointer-events: none; }
+.toast { pointer-events: auto; display: flex; gap: 12px; align-items: flex-start; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-left: 4px solid var(--brand-1); border-radius: 14px; padding: 13px 14px; box-shadow: var(--shadow-lg); font-size: 14px; line-height: 1.45; animation: toastIn .4s cubic-bezier(.2, .8, .2, 1) both; }
+.toast.error { border-left-color: #e11d48; }
+.toast.out { animation: toastOut .3s ease both; }
+.toast .t-ico { width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: rgba(79, 70, 229, .14); color: var(--brand-1); font-size: 13px; font-weight: 800; margin-top: 1px; }
+.toast.error .t-ico { background: rgba(225, 29, 72, .14); color: #e11d48; }
+.toast .t-msg { flex: 1; min-width: 0; }
+.toast .t-x { background: none; box-shadow: none; padding: 0 2px; color: var(--muted); font-size: 18px; line-height: 1; border-radius: 6px; }
+.toast .t-x:hover { background: none; box-shadow: none; transform: none; filter: none; color: var(--ink); }
+.toast .t-x::after { display: none; }
+@keyframes toastIn { from { opacity: 0; transform: translateX(24px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes toastOut { to { opacity: 0; transform: translateX(24px); } }
+
+/* ---------- command palette ---------- */
+.cmdk { position: fixed; inset: 0; z-index: 140; display: none; align-items: flex-start; justify-content: center; padding: 11vh 16px 16px; background: rgba(8, 12, 30, .55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.cmdk.open { display: flex; animation: fadeIn .18s ease both; }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+.cmdk-card { width: min(640px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 30px 80px rgba(8, 12, 30, .5); overflow: hidden; animation: pop .22s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+.cmdk-in { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+.cmdk-in svg { width: 20px; height: 20px; color: var(--muted); flex-shrink: 0; }
+.cmdk-in input { flex: 1; border: none; background: transparent; padding: 0; font-size: 16px; box-shadow: none; border-radius: 0; color: var(--ink); }
+.cmdk-in input:focus { box-shadow: none; border: none; }
+.cmdk-list { max-height: min(56vh, 420px); overflow-y: auto; padding: 8px; }
+.cmdk-sec { font-size: 10.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); padding: 10px 12px 6px; }
+.cmdk-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; color: var(--ink); text-decoration: none; cursor: pointer; font-size: 14.5px; }
+.cmdk-item:hover { text-decoration: none; }
+.cmdk-item.sel { background: rgba(99, 102, 241, .12); }
+.cmdk-item .ci { width: 32px; height: 32px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; color: var(--brand-1); flex-shrink: 0; }
+.cmdk-item .ci svg { width: 16px; height: 16px; }
+.cmdk-item .ct { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cmdk-item .cs { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.cmdk-empty { padding: 28px 12px; text-align: center; color: var(--muted); font-size: 14px; }
+.cmdk-foot { display: flex; gap: 16px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--surface-2); font-size: 12px; color: var(--muted); }
+.cmdk-foot .kbd { margin-right: 5px; }
+
+/* ---------- page progress bar ---------- */
+.nprog { position: fixed; top: 0; left: 0; height: 3px; width: 0; z-index: 200; background: linear-gradient(90deg, var(--gold), #818cf8, #4f46e5); box-shadow: 0 0 10px rgba(99, 102, 241, .7); transition: width .4s ease, opacity .3s ease; opacity: 0; pointer-events: none; }
+.nprog.on { opacity: 1; }
+
+
+/* ---------- layout fixes ---------- */
+.toolbar > div[style*="flex:1"] { flex: 1 1 280px !important; min-width: 220px !important; }
+.toolbar select { min-width: 150px; }
+#productsTable td, #productsTable th { white-space: nowrap; }
+#productsTable td:nth-child(2) { white-space: normal; min-width: 170px; }
+#productsTable td:last-child { white-space: nowrap; }
+#productsTable td:last-child form { display: inline-block; margin-left: 4px; }
+#productsTable .code-cell svg { max-width: 100px; }
+.ai-mic { padding: 8px 11px; flex-shrink: 0; }
+.ai-mic svg { flex-shrink: 0; }
+
+.greet { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; font-size: 13.5px; color: var(--muted); }
+.greet b { color: var(--brand-1); font-family: var(--font-display); font-size: 14px; }
+.greet:empty { display: none; }
+
+/* ---------- premium pass 2 ---------- */
+.hero { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; padding: 26px 30px; margin-bottom: 22px; border-radius: 22px; color: #fff;
+  background: radial-gradient(420px 220px at 95% 0%, rgba(242, 184, 75, .35), transparent 65%), radial-gradient(520px 300px at 0% 100%, rgba(129, 140, 248, .55), transparent 65%), linear-gradient(135deg, #1c1f63 0%, #2d2a8f 55%, #4338ca 100%);
+  box-shadow: 0 22px 50px rgba(49, 46, 129, .32), inset 0 1px 0 rgba(255, 255, 255, .15); }
+.hero::after { content: ""; position: absolute; inset: 0; background-image: radial-gradient(rgba(255, 255, 255, .14) 1px, transparent 1.4px); background-size: 22px 22px; opacity: .35; pointer-events: none; mask-image: linear-gradient(90deg, transparent, #000 70%); -webkit-mask-image: linear-gradient(90deg, transparent, #000 70%); }
+.hero > * { position: relative; z-index: 1; }
+.hero-eyebrow { display: inline-block; font-size: 11.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #f6d28b; }
+.hero-title { font-family: var(--font-display); font-size: 28px; font-weight: 800; letter-spacing: -.025em; line-height: 1.2; margin-top: 6px; }
+.hero-sub { margin-top: 4px; color: #c7d0ff; font-size: 14px; }
+.hero-cta { display: flex; gap: 10px; flex-wrap: wrap; }
+.hero-btn { background: linear-gradient(135deg, #f7c967, #e9a42d); color: #3b2300; box-shadow: 0 8px 20px rgba(0, 0, 0, .25), inset 0 1px 0 rgba(255, 255, 255, .5); }
+.hero-btn:hover { box-shadow: 0 12px 26px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .5); }
+.hero-btn.ghost { background: rgba(255, 255, 255, .12); color: #fff; border: 1px solid rgba(255, 255, 255, .28); box-shadow: none; backdrop-filter: blur(6px); }
+.hero-btn.ghost:hover { background: rgba(255, 255, 255, .2); box-shadow: none; }
+.top-cta { background: linear-gradient(135deg, #f7c967, #e9a42d); color: #3b2300; box-shadow: 0 6px 16px rgba(233, 164, 45, .35), inset 0 1px 0 rgba(255, 255, 255, .5); flex-shrink: 0; padding: 9px 15px; }
+.top-cta:hover { box-shadow: 0 10px 22px rgba(233, 164, 45, .45), inset 0 1px 0 rgba(255, 255, 255, .5); }
+.top-cta svg { width: 14px; height: 14px; flex-shrink: 0; }
+@media (max-width: 860px) { .top-cta { display: none; } .hero { padding: 20px; } .hero-title { font-size: 22px; } }
+.main h2 { position: relative; padding-left: 16px; }
+.main h2::before { content: ""; position: absolute; left: 0; top: 5px; bottom: 5px; width: 5px; border-radius: 6px; background: linear-gradient(180deg, #f2b84b, #4f46e5); }
+.hint { padding-left: 16px; max-width: 880px; }
+.panel h3 { display: flex; align-items: center; gap: 9px; }
+.panel h3::before { content: ""; width: 8px; height: 8px; border-radius: 3px; background: linear-gradient(135deg, #f2b84b, #e08a1e); flex-shrink: 0; box-shadow: 0 0 0 3px rgba(242, 184, 75, .18); }
+input, select { height: 44px; }
+input[type=checkbox], input[type=radio], input[type=file], input[type=hidden] { height: auto; }
+input[type=color] { padding: 3px; }
+select { appearance: none; -webkit-appearance: none; padding-right: 38px; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7390' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='m6 9 6 6 6-6'/></svg>"); background-repeat: no-repeat; background-position: right 13px center; }
+label { font-size: 12.5px; letter-spacing: .01em; }
+label:has(> input[type=checkbox]), label:has(> input[type=radio]) { display: flex; align-items: center; gap: 9px; font-weight: 500; cursor: pointer; }
+label > input[type=checkbox], label > input[type=radio] { margin: 0; width: 17px; height: 17px; flex-shrink: 0; }
+.form-grid { gap: 16px 18px; }
+.panel .btn-small, .toolbar .btn-small { height: 38px; }
+.toolbar .btn-small, .toolbar button, .toolbar a.btn { white-space: nowrap; }
+td:first-child { font-variant-numeric: tabular-nums; }
+tr[data-detail]:hover td { background: rgba(99, 102, 241, .07); }
+tr[data-detail]:hover td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
+table .btn-small { height: 34px; padding: 6px 12px; }
+.card { background-image: linear-gradient(180deg, rgba(255, 255, 255, .6), rgba(255, 255, 255, 0)); }
+[data-theme="dark"] .card { background-image: linear-gradient(180deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, 0)); }
+.kpi-dark { background-image: radial-gradient(240px 160px at 100% 0%, rgba(99, 102, 241, .45), transparent 70%), linear-gradient(160deg, #11183d 0%, #1b1f5c 100%); }
+.side-user { display: flex; align-items: center; gap: 11px; padding: 12px; margin-bottom: 12px; border-radius: 14px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .08); text-align: left; }
+.side-user .av { width: 36px; height: 36px; border-radius: 11px; display: flex; align-items: center; justify-content: center; font: 800 15px var(--font-display); background: linear-gradient(135deg, #f7c967, #e08a1e); color: #3b2300; flex-shrink: 0; }
+.side-user b { display: block; color: #fff; font-size: 13.5px; font-weight: 700; line-height: 1.2; }
+.side-user span { color: #8b95bd; font-size: 11.5px; }
+
+.top-search input { height: auto; border: none; box-shadow: none; padding: 4px 0; background: transparent; }
+.top-search input:focus { box-shadow: none; border: none; }
+td:first-child { white-space: nowrap; }
+.insight-row { display: grid; grid-template-columns: 1fr; gap: 18px; margin-bottom: 18px; }
+.insight-row.has-hol { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.kv { margin-bottom: 14px; }
+.insight-row .panel { margin-bottom: 0; }
+@media (max-width: 860px) { .insight-row { grid-template-columns: 1fr; } }
+.ai-card { background: radial-gradient(300px 160px at 100% 0%, rgba(99, 102, 241, .10), transparent 70%), var(--surface); }
+.ai-badge { margin-left: auto; font: 700 10px var(--font-display); letter-spacing: .08em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; background: rgba(79, 70, 229, .12); color: var(--brand-1); }
+.ai-out { font-size: 14px; line-height: 1.55; min-height: 40px; }
+.ai-actions { margin-top: 12px; }
+.ai-tips { margin: 0; padding: 0; list-style: none; display: grid; gap: 9px; }
+.ai-tips li { position: relative; padding: 10px 12px 10px 34px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
+.ai-tips li::before { content: "\u2726"; position: absolute; left: 12px; top: 9px; color: var(--gold); font-size: 14px; }
+
+.sa-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 18px; margin-bottom: 18px; }
+.sa-grid .panel { margin-bottom: 0; }
+@media (max-width: 960px) { .sa-grid { grid-template-columns: 1fr; } }
+.sa-reader { width: 100%; min-height: 180px; border-radius: 14px; overflow: hidden; background: #0b1020; }
+.sa-reader video { border-radius: 14px; }
+.sa-manual { display: flex; gap: 8px; margin-top: 12px; }
+.sa-manual input { flex: 1; min-width: 0; }
+.sa-opts { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; margin-top: 12px; font-size: 13px; }
+.sa-opts label { display: flex; align-items: center; gap: 8px; }
+.sa-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 260px; text-align: center; }
+.sa-ico { font-size: 42px; opacity: .8; }
+.sa-head { display: flex; gap: 14px; align-items: center; }
+.sa-img { width: 72px; height: 72px; border-radius: 16px; object-fit: contain; background: var(--surface-2); border: 1px solid var(--line); flex-shrink: 0; }
+.sa-img-ph { display: flex; align-items: center; justify-content: center; font-size: 30px; }
+.sa-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.sa-row label { display: grid; gap: 6px; }
+/* ---------- misc polish ---------- */
+.detail-panel { border-radius: 22px 0 0 22px; }
+.scan-card { border-radius: 20px; }
+.rail-row { border-bottom-color: var(--line); }
+body.nav-collapsed .sidebar { margin-left: -268px; }
+body.nav-collapsed .main { width: 100%; }
+@media (min-width: 861px) { .menu-btn { display: inline-flex; } }
+.menu-btn { display: inline-flex; }
+
+/* ---------- mobile: off-canvas drawer instead of stacked menu ---------- */
+@media (max-width: 860px) {
+  .layout { display: block; }
+  .sidebar { position: fixed; z-index: 100; top: 0; left: 0; bottom: 0; width: min(290px, 86vw); height: 100vh; padding: 20px 14px 16px; flex-direction: column; flex-wrap: nowrap; align-items: stretch; overflow-y: auto; transform: translateX(-102%); margin-left: 0 !important; box-shadow: 0 0 60px rgba(0, 0, 0, .5); }
+  body.nav-open .sidebar { transform: none; }
+  .sidebar h3 { display: block; }
+  .sidebar .side-foot { display: block; }
+  .brand { width: auto; padding: 4px 8px 20px; margin-bottom: 18px; }
+  .sidebar a { padding: 9px 12px; }
+  .nav-overlay { display: block; position: fixed; inset: 0; z-index: 90; background: rgba(8, 12, 30, .55); backdrop-filter: blur(3px); opacity: 0; pointer-events: none; transition: opacity .25s ease; }
+  body.nav-open .nav-overlay { opacity: 1; pointer-events: auto; }
+  body.nav-open { overflow: hidden; }
+  .main, body.nav-collapsed .main { width: 100%; }
+  .topbar { padding: 0 14px; gap: 8px; }
+  .topbar .crumb { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+  .topbar .crumb span.c-pre { display: none; }
+  .top-search { display: none; }
+  .content { padding: 20px 16px 12px; }
+  .main h2 { font-size: 23px; }
+  .toasts { top: 72px; right: 12px; }
+  .user-chip { padding: 3px; }
+  .user-chip .user { display: none; }
+  .lang-toggle { padding: 8px 10px; }
+  .cards-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  .cards-5 { gap: 12px; }
+  .topbar .lang-toggle:not(#install-btn) { display: none; }
+  .toolbar > * { flex: 1 1 auto; }
+  .srv-pager { justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+@media print {
+  .toasts, .cmdk, .nav-overlay, .nprog { display: none !important; }
+  .content { animation: none; padding: 0; max-width: none; }
+  body { background: #fff !important; }
+}
+
+/* ===== PASS 3 : polish, billing receipt layout, mobile bottom nav, shortcuts ===== */
+html { scroll-behavior: smooth; }
+::selection { background: rgba(99, 102, 241, .25); }
+body { background-image: radial-gradient(900px 500px at 105% -10%, rgba(99, 102, 241, .10), transparent 60%), radial-gradient(700px 420px at -10% 110%, rgba(242, 184, 75, .08), transparent 60%); background-attachment: fixed; }
+* { scrollbar-width: thin; scrollbar-color: rgba(100, 116, 139, .45) transparent; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, .4); border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, .65); background-clip: padding-box; border: 2px solid transparent; }
+
+/* cards & buttons: depth + tactile feel */
+.panel, .card { transition: transform .25s cubic-bezier(.2, .8, .2, 1), box-shadow .25s ease, border-color .25s ease; }
+.card:hover { transform: translateY(-3px); box-shadow: 0 18px 40px -12px rgba(30, 27, 90, .35); }
+.panel:hover { box-shadow: 0 14px 34px -16px rgba(30, 27, 90, .22); }
+button:not(.t-x):active, .btn:active, a.btn:active { transform: translateY(1px) scale(.97); }
+:where(a, button, input, select, textarea, summary):focus-visible { outline: 3px solid rgba(99, 102, 241, .45); outline-offset: 2px; border-radius: 10px; }
+.cards .card, .kpi-row .card { animation: p3rise .55s cubic-bezier(.2, .8, .2, 1) both; }
+.cards .card:nth-child(2), .kpi-row .card:nth-child(2) { animation-delay: .06s; }
+.cards .card:nth-child(3), .kpi-row .card:nth-child(3) { animation-delay: .12s; }
+.cards .card:nth-child(4), .kpi-row .card:nth-child(4) { animation-delay: .18s; }
+.cards .card:nth-child(5), .kpi-row .card:nth-child(5) { animation-delay: .24s; }
+@keyframes p3rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .cards .card, .kpi-row .card { animation: none; } html { scroll-behavior: auto; } }
+
+/* tables */
+table tbody tr { transition: background .15s ease; }
+table tbody tr:hover td { background: rgba(99, 102, 241, .06); }
+[data-theme="dark"] table tbody tr:hover td { background: rgba(129, 140, 248, .10); }
+
+/* empty / failed-chart states */
+#billEmptyHint { border: 2px dashed var(--line); border-radius: 16px; padding: 30px 16px; text-align: center; color: var(--muted); background: var(--surface-2); margin: 14px 0 0; }
+.chart-fail { display: flex; align-items: center; justify-content: center; min-height: 140px; text-align: center; color: var(--muted); font-size: 13.5px; border: 2px dashed var(--line); border-radius: 14px; padding: 16px; }
+
+/* billing: two-column workspace + receipt */
+@media (min-width: 1100px) {
+  #billForm { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; align-items: start; }
+  #billForm > .panel { margin: 0; }
+  #billForm > .panel:nth-of-type(1) { grid-column: 1; grid-row: 1; }
+  #billForm > .panel:nth-of-type(2) { grid-column: 1; grid-row: 2; }
+  #billForm > .panel:nth-of-type(3) { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 86px; }
+}
+#billForm > .panel:nth-of-type(3) { background: linear-gradient(180deg, var(--surface), var(--surface-2)); border-top: 4px solid var(--gold); }
+#billForm .kv { display: grid; grid-template-columns: 1fr auto; gap: 10px 0; padding: 6px 0 14px; border-bottom: 2px dashed var(--line); margin-bottom: 16px; }
+#billForm .kv dd { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+#billForm .kv dt:nth-last-of-type(1), #billForm .kv dd:nth-last-of-type(1) { font-size: 22px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink); }
+#billForm button[type="submit"] { width: 100%; height: 52px; font-size: 16px; letter-spacing: .02em; }
+#billForm .form-grid { grid-template-columns: 1fr; }
+
+/* mobile bottom navigation */
+.bnav { display: none; }
+@media (max-width: 860px) {
+  .bnav { display: flex; position: fixed; left: 10px; right: 10px; bottom: 10px; z-index: 95; padding: 6px; gap: 2px; border-radius: 22px; background: color-mix(in srgb, var(--surface) 88%, transparent); border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(8, 12, 30, .28); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  .bnav a, .bnav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 2px; border: none; background: transparent; color: var(--muted); font-size: 10.5px; font-weight: 700; border-radius: 16px; text-decoration: none; cursor: pointer; box-shadow: none; height: auto; font-family: inherit; }
+  .bnav svg { width: 21px; height: 21px; }
+  .bnav .on { color: #fff; background: linear-gradient(135deg, #4f46e5, #6d5df6); box-shadow: 0 8px 18px rgba(79, 70, 229, .4); }
+  .content { padding-bottom: 96px !important; }
+  .totop { bottom: 92px !important; }
+}
+
+/* back to top + shortcuts sheet */
+.totop { position: fixed; right: 18px; bottom: 22px; z-index: 80; width: 44px; height: 44px; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transform: translateY(10px); transition: all .25s ease; }
+.totop.show { opacity: 1; pointer-events: auto; transform: none; }
+.totop svg { width: 20px; height: 20px; }
+.keys { position: fixed; inset: 0; z-index: 150; display: none; align-items: center; justify-content: center; padding: 16px; background: rgba(8, 12, 30, .55); backdrop-filter: blur(6px); }
+.keys.open { display: flex; animation: fadeIn .18s ease both; }
+.keys-card { width: min(520px, 100%); background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 20px; padding: 22px 24px; box-shadow: 0 30px 80px rgba(8, 12, 30, .5); }
+.keys-card h3 { margin: 0 0 12px; }
+.keys-card .kr { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.keys-card .kr:last-child { border-bottom: none; }
+.keys-card .kbd { margin-left: 4px; }
+@media print { .bnav, .totop, .keys { display: none !important; } }
 </style></head>
 <body>
+<div class="nprog" id="nprog"></div>
+<div class="nav-overlay" id="nav-overlay"></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="cmdk" id="cmdk" role="dialog" aria-modal="true" aria-label="Quick search">
+  <div class="cmdk-card">
+    <div class="cmdk-in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input id="cmdk-input" placeholder="Search products, orders, pages or actions\u2026" autocomplete="off" aria-label="Quick search"><span class="kbd">Esc</span></div>
+    <div class="cmdk-list" id="cmdk-list"></div>
+    <div class="cmdk-foot"><span><span class="kbd">\u2191\u2193</span>navigate</span><span><span class="kbd">Enter</span>open</span><span><span class="kbd">/</span>anywhere</span></div>
+  </div>
+</div>
 <div class="layout">
   <div class="sidebar">
     <div class="brand">
@@ -2525,7 +3003,6 @@ th.sortable:hover { color: var(--ink); }
     <h3>{{ t('sec_sales') }}</h3>
     <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>{{ t('new_sale') }}</a>
     <a href="/billing" class="{{ 'active' if active=='billing' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>{{ t('billing') }}</a>
-    <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>{{ t('sales_history') }}</a>
     <a href="/invoices" class="{{ 'active' if active=='invoices' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>{{ t('invoices') }}</a>
     <a href="/returns" class="{{ 'active' if active=='returns' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>{{ t('returns') }}</a>
     <h3>{{ t('sec_inventory') }}</h3>
@@ -2533,6 +3010,8 @@ th.sortable:hover { color: var(--ink); }
     <a href="/categories" class="{{ 'active' if active=='categories' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>{{ t('categories') }}</a>
     <a href="/notifications" class="{{ 'active' if active=='notifications' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>{{ t('stock_alerts') }}</a>
     <a href="/audit" class="{{ 'active' if active=='audit' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>{{ t('stock_audit') }}</a>
+    <a href="/reorder" class="{{ 'active' if active=='reorder' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg>{{ t('reorder') }}</a>
+    <a href="/products/scan-add" class="{{ 'active' if active=='scanadd' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>{{ t('scan_add') }}</a>
     <h3>{{ t('sec_orders') }}</h3>
     <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>{{ t('all_orders') }}</a>
     <a href="/deliveries" class="{{ 'active' if active=='deliveries' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8.5v7.5a2 2 0 0 1-1 1.7l-7 4a2 2 0 0 1-2 0l-7-4a2 2 0 0 1-1-1.7V8.5a2 2 0 0 1 1-1.7l7-4a2 2 0 0 1 2 0l7 4a2 2 0 0 1 1 1.7Z"/><path d="m9 12 2 2 4-4"/></svg>{{ t('deliveries') }}</a>
@@ -2546,7 +3025,6 @@ th.sortable:hover { color: var(--ink); }
     <a href="/expenses" class="{{ 'active' if active=='expenses' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>{{ t('shop_expenses') }}</a>
     <h3>{{ t('sec_insight') }}</h3>
     <a href="/reports" class="{{ 'active' if active=='reports' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>{{ t('reports') }}</a>
-    <a href="/notifications" class="{{ 'active' if active=='notifications' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{{ t('notifications') }}</a>
     <a href="/assistant" class="{{ 'active' if active=='assistant' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9Z"/></svg>{{ t('assistant') }}</a>
     <h3>{{ t('sec_settings') }}</h3>
     <a href="/users" class="{{ 'active' if active=='users' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/></svg>{{ t('user_management') }}</a>
@@ -2554,13 +3032,16 @@ th.sortable:hover { color: var(--ink); }
     <a href="/backup" class="{{ 'active' if active=='backup' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>{{ t('database_backup') }}</a>
     <a href="/settings" class="{{ 'active' if active=='settings' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>{{ t('settings') }}</a>
     <a href="/search" class="{{ 'active' if active=='search' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>{{ t('search') }}</a>
-    <div class="side-foot">Enterprise Edition &middot; Nov 2026<br>Flask + SQLite</div>
+    <div class="side-foot">{% if user_name %}<div class="side-user"><div class="av">{{ user_name[0] | upper }}</div><div><b>{{ user_name }}</b><span>{{ user_email }}</span></div></div>{% endif %}Enterprise Edition &middot; Premium UI<br>Flask + SQLite &middot; Press <b>/</b> to search</div>
   </div>
   <div class="main">
     <div class="topbar">
-      <div class="crumb">Sales &amp; Inventory <b>/ {{ title }}</b></div>
-      <form class="top-search" method="get" action="/search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input name="q" placeholder="{{ t('search_ph') }}" aria-label="Search"></form>
+      <button type="button" class="icon-btn menu-btn" id="menu-btn" aria-label="Toggle menu" title="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg></button>
+      <div class="crumb"><span class="c-pre">Sales &amp; Inventory </span><b>/ {{ title }}</b></div>
+      <form class="top-search" method="get" action="/search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input name="q" id="top-search-input" placeholder="{{ t('search_ph') }}" aria-label="Search"><span class="kbd" data-kbd>Ctrl K</span></form>
       <div class="spacer"></div>
+      <a class="btn btn-small top-cta" href="/billing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New Bill</a>
+      <button type="button" class="theme-toggle hw-btn on" id="hw-btn" title="Barcode scanner" aria-label="USB / Bluetooth barcode scanner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5v14M7 5v14M11 5v14M14 5v14M18 5v14M21 5v14"/></svg><span class="hw-dot"></span></button>
       <a class="bell" href="/notifications" title="{{ t('notifications') }}" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if low_count %}<span class="bell-badge">{{ low_count }}</span>{% endif %}</a>
       <button type="button" class="theme-toggle" id="theme-toggle" title="{{ t('toggle_theme') }}" aria-label="Toggle dark mode"><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m4.9 19.1 1.4-1.4"/><path d="m17.7 6.3 1.4-1.4"/></svg></button>
       <a class="lang-toggle" href="/lang/{{ 'en' if lang == 'hi' else 'hi' }}" title="{{ t('lang_toggle') }}">{{ 'English' if lang == 'hi' else '\u0939\u093f\u0928\u094d\u0926\u0940' }}</a>
@@ -2753,10 +3234,307 @@ if (__tt) { __tt.addEventListener('click', function () { var el = document.docum
     document.querySelectorAll('canvas.spark[data-points]').forEach(function (el) {
       try {
         var pts = JSON.parse(el.getAttribute('data-points'));
-        new Chart(el, { type: 'line', data: { labels: pts.map(function (_, i) { return i; }), datasets: [{ data: pts, borderColor: el.getAttribute('data-color') || '#60a5fa', backgroundColor: 'rgba(96,165,250,.12)', fill: true, tension: .4, borderWidth: 2, pointRadius: 0 }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: false } }, scales: { x: { display: false }, y: { display: false } }, animation: false } });
+        new Chart(el, { type: 'line', data: { labels: pts.map(function (_, i) { return i; }), datasets: [{ data: pts, borderColor: el.getAttribute('data-color') || '#a5b4fc', backgroundColor: 'rgba(96,165,250,.12)', fill: true, tension: .4, borderWidth: 2, pointRadius: 0 }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: false } }, scales: { x: { display: false }, y: { display: false } }, animation: false } });
       } catch (e) {}
     });
   }
+})();
+</script>
+
+<script>
+(function () {
+  var body = document.body;
+  var isMac = /Mac|iPhone|iPad/.test(navigator.platform || '');
+  document.querySelectorAll('.kbd[data-kbd]').forEach(function (k) { k.textContent = isMac ? '⌘K' : 'Ctrl K'; });
+
+  /* ---- sidebar: drawer on mobile, collapse on desktop ---- */
+  var mq = window.matchMedia('(max-width: 860px)');
+  try { if (!mq.matches && localStorage.getItem('sales-nav') === 'collapsed') body.classList.add('nav-collapsed'); } catch (e) {}
+  var menuBtn = document.getElementById('menu-btn');
+  function toggleNav() {
+    if (mq.matches) { body.classList.toggle('nav-open'); return; }
+    body.classList.toggle('nav-collapsed');
+    try { localStorage.setItem('sales-nav', body.classList.contains('nav-collapsed') ? 'collapsed' : 'open'); } catch (e) {}
+  }
+  if (menuBtn) menuBtn.addEventListener('click', toggleNav);
+  var ov = document.getElementById('nav-overlay');
+  if (ov) ov.addEventListener('click', function () { body.classList.remove('nav-open'); });
+  document.querySelectorAll('.sidebar a').forEach(function (a) { a.addEventListener('click', function () { body.classList.remove('nav-open'); }); });
+  var act = document.querySelector('.sidebar a.active');
+  if (act && act.scrollIntoView) { try { act.scrollIntoView({ block: 'center' }); } catch (e) {} }
+
+  /* ---- flash messages -> toasts ---- */
+  var tbox = document.getElementById('toasts');
+  function toast(msg, isErr) {
+    if (!tbox) return;
+    var t = document.createElement('div'); t.className = 'toast' + (isErr ? ' error' : ''); t.setAttribute('role', isErr ? 'alert' : 'status');
+    var i = document.createElement('span'); i.className = 't-ico'; i.textContent = isErr ? '!' : '✓';
+    var m = document.createElement('div'); m.className = 't-msg'; m.textContent = msg;
+    var x = document.createElement('button'); x.type = 'button'; x.className = 't-x'; x.setAttribute('aria-label', 'Dismiss'); x.textContent = '×';
+    t.appendChild(i); t.appendChild(m); t.appendChild(x); tbox.appendChild(t);
+    function close() { t.classList.add('out'); setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 300); }
+    x.addEventListener('click', close);
+    setTimeout(close, isErr ? 9000 : 5500);
+  }
+  window.showToast = toast;
+  document.querySelectorAll('.flash').forEach(function (f) { toast((f.textContent || '').trim(), f.classList.contains('error')); });
+
+  /* ---- top progress bar on navigation / form submit ---- */
+  var bar = document.getElementById('nprog');
+  function startBar() { if (!bar) return; bar.classList.add('on'); bar.style.width = '18%'; setTimeout(function () { bar.style.width = '72%'; }, 160); }
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || a.target === '_blank' || a.hasAttribute('download')) return;
+    var h = a.getAttribute('href') || '';
+    if (h.charAt(0) === '#' || h.indexOf('javascript:') === 0 || /export|\\.csv|\\.pdf|backup\\/download|\\/lang\\//.test(h)) return;
+    if (a.origin && a.origin !== location.origin) return;
+    startBar();
+  });
+  document.addEventListener('submit', function (e) { if (!e.defaultPrevented) startBar(); });
+  window.addEventListener('pageshow', function () { if (bar) { bar.classList.remove('on'); bar.style.width = '0'; } });
+
+  /* ---- KPI count-up ---- */
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.querySelectorAll('.cards-5 .num, .cards .num').forEach(function (el) {
+      var txt = el.textContent; var m = txt.match(/(\\d[\\d,]*(?:\\.\\d+)?)/);
+      if (!m || txt.length > 14) return;
+      var raw = m[1], target = parseFloat(raw.replace(/,/g, '')), dec = (raw.split('.')[1] || '').length, comma = raw.indexOf(',') !== -1;
+      if (!isFinite(target) || target === 0) return;
+      var pre = txt.slice(0, m.index), post = txt.slice(m.index + raw.length), t0 = null, dur = 900;
+      function fmt(v) { var s = v.toFixed(dec); if (comma) s = Number(s).toLocaleString('en-IN', { minimumFractionDigits: dec, maximumFractionDigits: dec }); return pre + s + post; }
+      function step(ts) { if (t0 === null) t0 = ts; var p = Math.min(1, (ts - t0) / dur); var e = 1 - Math.pow(1 - p, 3); el.textContent = p < 1 ? fmt(target * e) : txt; if (p < 1) requestAnimationFrame(step); }
+      requestAnimationFrame(step);
+    });
+  }
+
+  /* ---- command palette (Ctrl/Cmd+K or /) ---- */
+  var pal = document.getElementById('cmdk'), inp = document.getElementById('cmdk-input'), list = document.getElementById('cmdk-list');
+  if (!pal || !inp || !list) return;
+  var items = [], sel = 0, remote = [], timer = null, reqId = 0;
+  var navItems = [];
+  document.querySelectorAll('.sidebar a').forEach(function (a) {
+    var svg = a.querySelector('svg');
+    navItems.push({ sec: 'Go to', title: (a.textContent || '').trim(), sub: a.getAttribute('href'), href: a.getAttribute('href'), icon: svg ? svg.outerHTML : '' });
+  });
+  var actions = [
+    { sec: 'Actions', title: 'Toggle dark mode', sub: 'Theme', run: function () { var b = document.getElementById('theme-toggle'); if (b) b.click(); } },
+    { sec: 'Actions', title: 'Switch language (हिन्दी / English)', sub: 'Language', href: (document.querySelector('.lang-toggle[href^="/lang/"]') || {}).getAttribute ? document.querySelector('.lang-toggle[href^="/lang/"]').getAttribute('href') : '/lang/hi' },
+    { sec: 'Actions', title: 'Reorder list (low stock by supplier)', sub: 'Inventory', href: '/reorder' },
+    { sec: 'Actions', title: 'Scan & Add products (auto-fill)', sub: 'Inventory', href: '/products/scan-add' },
+    { sec: 'Actions', title: 'USB / Bluetooth barcode scanner setup', sub: 'Scanner', run: function () { if (window.hwScannerOpen) window.hwScannerOpen(); } },
+    { sec: 'Actions', title: 'Add a new product', sub: 'Products', href: '/products#addProduct' },
+    { sec: 'Actions', title: 'Export products (CSV)', sub: 'Download', href: '/products/export.csv' },
+    { sec: 'Actions', title: 'Export orders (CSV)', sub: 'Download', href: '/orders/export.csv' },
+    { sec: 'Actions', title: 'Download database backup', sub: 'Backup', href: '/backup/download' }
+  ];
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function build() {
+    var q = inp.value.trim().toLowerCase(), out = [];
+    function match(it) { return !q || (it.title + ' ' + (it.sub || '')).toLowerCase().indexOf(q) !== -1; }
+    remote.forEach(function (r) { out.push(r); });
+    actions.filter(match).forEach(function (a) { out.push(a); });
+    navItems.filter(match).forEach(function (n) { out.push(n); });
+    items = out.slice(0, 40); if (sel >= items.length) sel = 0; render();
+  }
+  function render() {
+    if (!items.length) { list.innerHTML = '<div class="cmdk-empty">Nothing found. Press Enter to search the whole shop.</div>'; return; }
+    var html = '', last = '';
+    items.forEach(function (it, i) {
+      if (it.sec !== last) { html += '<div class="cmdk-sec">' + esc(it.sec) + '</div>'; last = it.sec; }
+      html += '<a class="cmdk-item' + (i === sel ? ' sel' : '') + '" data-i="' + i + '" href="' + esc(it.href || '#') + '"><span class="ci">' + (it.icon || '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>') + '</span><span class="ct">' + esc(it.title) + '</span><span class="cs">' + esc(it.sub || '') + '</span></a>';
+    });
+    list.innerHTML = html;
+    var s = list.querySelector('.sel'); if (s && s.scrollIntoView) s.scrollIntoView({ block: 'nearest' });
+  }
+  function openPal() { pal.classList.add('open'); inp.value = ''; remote = []; sel = 0; build(); inp.focus(); setTimeout(function () { inp.focus(); }, 30); }
+  function closePal() { pal.classList.remove('open'); }
+  function go(it) { if (!it) return; closePal(); if (it.run) { it.run(); return; } if (it.href) { startBar(); location.href = it.href; } }
+  inp.addEventListener('input', function () {
+    sel = 0; build(); clearTimeout(timer);
+    var q = inp.value.trim();
+    if (q.length < 2) { remote = []; build(); return; }
+    timer = setTimeout(function () {
+      var id = ++reqId;
+      fetch('/api/quick-search?q=' + encodeURIComponent(q), { headers: { 'Accept': 'application/json' } }).then(function (r) { return r.json(); }).then(function (d) {
+        if (id !== reqId) return;
+        remote = (d.results || []).map(function (r) { return { sec: r.group, title: r.title, sub: r.sub, href: r.href }; });
+        build();
+      }).catch(function () {});
+    }, 160);
+  });
+  inp.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); render(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); render(); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (items[sel]) go(items[sel]); else if (inp.value.trim()) { closePal(); location.href = '/search?q=' + encodeURIComponent(inp.value.trim()); } }
+  });
+  list.addEventListener('click', function (e) { var a = e.target.closest('.cmdk-item'); if (!a) return; e.preventDefault(); go(items[parseInt(a.getAttribute('data-i'), 10)]); });
+  list.addEventListener('mousemove', function (e) { var a = e.target.closest('.cmdk-item'); if (!a) return; var i = parseInt(a.getAttribute('data-i'), 10); if (i !== sel) { sel = i; list.querySelectorAll('.cmdk-item').forEach(function (n, k) { n.classList.toggle('sel', k === i); }); } });
+  pal.addEventListener('mousedown', function (e) { if (e.target === pal) closePal(); });
+  document.addEventListener('keydown', function (e) {
+    var tag = (e.target && e.target.tagName || '').toLowerCase(), typing = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable);
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); pal.classList.contains('open') ? closePal() : openPal(); }
+    else if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); openPal(); }
+    else if (e.key === 'Escape' && pal.classList.contains('open')) { closePal(); }
+  });
+  var ts = document.getElementById('top-search-input');
+  if (ts) ts.addEventListener('focus', function () { if (!mq.matches) { ts.blur(); openPal(); } });
+  var sb = document.getElementById('open-palette');
+  if (sb) sb.addEventListener('click', openPal);
+})();
+</script>
+
+<style>
+.hw-btn{position:relative}
+.hw-btn .hw-dot{position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:#94a3b8;border:2px solid var(--card,#fff)}
+.hw-btn.on .hw-dot{background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,.25)}
+.hw-btn.flash .hw-dot{background:#f2b84b}
+.hw-modal{position:fixed;inset:0;background:rgba(15,23,42,.55);backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;z-index:1200;padding:16px}
+.hw-modal.open{display:flex}
+.hw-card{background:var(--card,#fff);color:var(--text,#0f172a);border-radius:18px;max-width:640px;width:100%;max-height:92vh;overflow:auto;padding:22px;box-shadow:0 30px 80px rgba(0,0,0,.35)}
+.hw-card h3{margin:0 0 4px}
+.hw-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.hw-sw{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600}
+.hw-test{width:100%;border:2px dashed var(--accent,#4f46e5);border-radius:12px;padding:14px;text-align:center;background:rgba(79,70,229,.06);min-height:54px}
+.hw-test b{font-size:18px;letter-spacing:.5px;word-break:break-all}
+.hw-steps{margin:8px 0 0;padding-left:18px;line-height:1.6;font-size:14px}
+.hw-steps li{margin:3px 0}
+.hw-found{margin-top:12px;padding:12px;border-radius:12px;border:1px solid var(--border,#e2e8f0)}
+.hw-card details{margin-top:10px;border:1px solid var(--border,#e2e8f0);border-radius:12px;padding:10px 12px}
+.hw-card summary{cursor:pointer;font-weight:700}
+</style>
+<div class="hw-modal" id="hwModal" role="dialog" aria-modal="true" aria-label="Barcode scanner setup">
+<div class="hw-card">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h3>USB / Bluetooth Barcode Scanner</h3><button type="button" class="btn btn-small btn-ghost" id="hwClose">Close</button></div>
+<p class="hint" style="padding-left:0">Scanner ko laptop/PC se jodo aur seedha scan karo &mdash; kisi button ya setting ki zaroorat nahi. Billing me item cart me jud jayega, Scan &amp; Add me product fill hoga, baaki pages par product ki detail dikhegi.</p>
+<div class="hw-row"><label class="hw-sw"><input type="checkbox" id="hwOn"> Scanner mode ON</label><span class="badge badge-green" id="hwState">Ready</span></div>
+<div class="hw-test" id="hwTest"><span class="muted">Test: ab scanner se koi bhi barcode scan karo &mdash; yahan dikhega.</span></div>
+<div id="hwResult"></div>
+<details open><summary>USB scanner (sabse aasaan)</summary><ol class="hw-steps"><li>Scanner ki USB cable laptop/PC me lagao. Windows/Mac/Linux khud pehchan leta hai, driver nahi chahiye.</li><li>Scanner keyboard ki tarah kaam karta hai &mdash; barcode ke baad automatic <b>Enter</b> bhejna chahiye (zyadatar scanners me default hota hai).</li><li>Upar wala test box dekho: scan karte hi code dikhna chahiye. Bas, ho gaya.</li></ol></details>
+<details><summary>Bluetooth scanner</summary><ol class="hw-steps"><li>Scanner ON karo aur uske manual wala <b>HID / Keyboard mode</b> barcode scan karo (SPP mode nahi).</li><li>Laptop me Settings &rarr; Bluetooth &rarr; Add device &rarr; scanner ka naam chuno aur pair karo.</li><li>Pair hone ke baad test box me scan karke dekho.</li></ol></details>
+<details><summary>Scan ho raha hai par kuch nahi hota?</summary><ol class="hw-steps"><li>Ye page khula rakho aur kisi text box me click karne ki zaroorat nahi &mdash; bas page active ho.</li><li>Agar code type to hota hai par Enter nahi, scanner manual ka "Suffix: Enter (CR/LF)" barcode scan karo.</li><li>Bahut slow Bluetooth scanner ho to neeche Speed badha do.</li><li>Scanner me keyboard layout US-English rakho, warna digits galat aa sakte hain.</li></ol>
+<div class="hw-row"><label>Speed (ms between keys) <input type="number" id="hwSpeed" min="20" max="400" value="80" style="width:90px;height:36px"></label></div></details>
+<details><summary>Serial / COM-port mode scanner (advanced, Chrome/Edge)</summary><p class="hint" style="padding-left:0">Agar scanner "USB Serial / Virtual COM" mode me hai to yahan connect karo.</p>
+<div class="hw-row"><select id="hwBaud"><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select><button type="button" class="btn btn-small" id="hwSerial">Connect serial scanner</button><span class="muted" id="hwSerialMsg"></span></div></details>
+</div></div>
+<script>
+(function () {
+  var btn = document.getElementById('hw-btn'), modal = document.getElementById('hwModal');
+  if (!btn || !modal) return;
+  var onBox = document.getElementById('hwOn'), speedIn = document.getElementById('hwSpeed'), stateEl = document.getElementById('hwState');
+  var testEl = document.getElementById('hwTest'), resEl = document.getElementById('hwResult');
+  var cfg = { on: true, speed: 80 };
+  try { var s = JSON.parse(localStorage.getItem('hw-scan') || '{}'); if (s.on === false) cfg.on = false; if (s.speed > 0) cfg.speed = s.speed; } catch (e) {}
+  function save() { try { localStorage.setItem('hw-scan', JSON.stringify(cfg)); } catch (e) {} }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function paint() {
+    btn.classList.toggle('on', cfg.on); onBox.checked = cfg.on; speedIn.value = cfg.speed;
+    stateEl.textContent = cfg.on ? 'Ready - scanner sun raha hai' : 'OFF'; stateEl.className = 'badge ' + (cfg.on ? 'badge-green' : 'badge-amber');
+    btn.title = cfg.on ? 'Barcode scanner: ON (click for setup)' : 'Barcode scanner: OFF';
+  }
+  paint();
+  function openM() { modal.classList.add('open'); }
+  function closeM() { modal.classList.remove('open'); }
+  window.hwScannerOpen = openM;
+  btn.addEventListener('click', openM);
+  document.getElementById('hwClose').addEventListener('click', closeM);
+  modal.addEventListener('mousedown', function (e) { if (e.target === modal) closeM(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && modal.classList.contains('open')) closeM(); });
+  onBox.addEventListener('change', function () { cfg.on = onBox.checked; save(); paint(); });
+  speedIn.addEventListener('change', function () { var v = parseInt(speedIn.value, 10); if (v >= 20 && v <= 400) { cfg.speed = v; save(); } paint(); });
+
+  function beep() { try { var a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.value = .06; o.start(); setTimeout(function () { o.stop(); a.close(); }, 100); } catch (e) {} }
+  function toast(m, err) { if (window.showToast) window.showToast(m, err); }
+  function showCard(html) {
+    resEl.innerHTML = '<div class="hw-found">' + html + '</div>'; openM();
+  }
+  function handle(code) {
+    code = (code || '').trim(); if (!code) return;
+    beep(); btn.classList.add('flash'); setTimeout(function () { btn.classList.remove('flash'); }, 600);
+    testEl.innerHTML = 'Scan mila: <b>' + esc(code) + '</b>';
+    var ev = new CustomEvent('hwscan', { detail: { code: code }, cancelable: true });
+    if (!document.dispatchEvent(ev)) return;
+    if (modal.classList.contains('open')) { lookupShow(code); return; }
+    var sa = document.getElementById('saCode');
+    if (sa) { sa.value = code; sa.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return; }
+    var path = location.pathname;
+    fetch('/api/product/by-code?code=' + encodeURIComponent(code)).then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }); }).then(function (res) {
+      var j = res.j || {};
+      if (typeof window.__billingAddProduct === 'function') {
+        if (j.found) { window.__billingAddProduct({ code: j.code, id: j.code, name: j.name, price: j.price, stock: j.stock }); toast(j.name + ' cart me jud gaya'); }
+        else { toast('Product nahi mila: ' + code, true); }
+        return;
+      }
+      var pid = document.getElementById('prodId'), ps = document.getElementById('prodSearch');
+      if (pid && ps) {
+        if (j.found) { pid.value = j.code; ps.value = j.name; var h = document.getElementById('prodHint'); if (h) h.textContent = j.name + ' select ho gaya - stock ' + j.stock + ', price ' + j.price_display; toast(j.name + ' select ho gaya'); }
+        else { toast('Product nahi mila: ' + code, true); }
+        return;
+      }
+      if (path === '/products' && j.found) { location.href = '/products?q=' + encodeURIComponent(j.name); return; }
+      renderResult(code, res.s, j);
+    }).catch(function () { toast('Server se jawab nahi mila', true); });
+  }
+  function lookupShow(code) {
+    fetch('/api/product/by-code?code=' + encodeURIComponent(code)).then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }); }).then(function (res) { renderResult(code, res.s, res.j || {}); }).catch(function () {});
+  }
+  function renderResult(code, status, j) {
+    if (j.found) {
+      showCard('<b>' + esc(j.name) + '</b> <span class="muted">(' + esc(j.code) + ')</span><br>Price: ' + esc(j.price_display) + ' &middot; Stock: <b>' + esc(j.stock) + '</b> ' + esc(j.unit || '') + (j.expiry ? '<br><span class="muted">Expiry: ' + esc(j.expiry) + '</span>' : '') +
+        '<p style="margin:10px 0 0"><a class="btn btn-small" href="/products/edit/' + encodeURIComponent(j.code) + '">Edit product</a> <a class="btn btn-small btn-ghost" href="/products/scan-add">Add stock (Scan &amp; Add)</a></p>');
+    } else {
+      showCard('Code <b>' + esc(code) + '</b> ka koi product nahi mila.' + (j.name_hint ? '<br>Catalogue naam: <b>' + esc(j.name_hint) + '</b>' : '') +
+        '<p style="margin:10px 0 0"><a class="btn btn-small" href="/products?new_code=' + encodeURIComponent(j.gtin || code) + (j.name_hint ? '&new_name=' + encodeURIComponent(j.name_hint) : '') + '">Naya product jodein</a> <a class="btn btn-small btn-ghost" href="/products/scan-add">Scan &amp; Add (auto-fill)</a></p>');
+    }
+  }
+  window.hwScannerHandle = handle;
+
+  /* keyboard-wedge detection: scanners "type" a whole code very fast, then Enter */
+  var buf = '', last = 0, tgt = null, startVal = null;
+  function reset() { buf = ''; tgt = null; startVal = null; }
+  function isText(el) { var t = (el && el.tagName || '').toLowerCase(); return t === 'input' || t === 'textarea'; }
+  document.addEventListener('keydown', function (e) {
+    if (!cfg.on || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    var el = e.target;
+    if (el && el.type === 'password') { reset(); return; }
+    var now = Date.now();
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      if (buf.length >= 4) {
+        var code = buf, t = tgt, sv = startVal; reset();
+        if (t && (t.id === 'saCode' || t.id === 'scanManualCode')) return; /* those inputs handle Enter themselves */
+        e.preventDefault(); e.stopPropagation();
+        if (t && t.name === 'barcode') { beep(); toast('Barcode bhar gaya: ' + code); return; }
+        if (t && isText(t) && sv !== null && t.value !== sv) { t.value = sv; t.dispatchEvent(new Event('input', { bubbles: true })); }
+        handle(code); return;
+      }
+      reset(); return;
+    }
+    if (!e.key || e.key.length !== 1) return;
+    if (buf && now - last > cfg.speed) reset();
+    if (!buf) { tgt = el; startVal = isText(el) ? el.value : null; }
+    buf += e.key; last = now;
+  }, true);
+
+  /* optional: scanners in serial (virtual COM) mode via Web Serial */
+  var sBtn = document.getElementById('hwSerial'), sMsg = document.getElementById('hwSerialMsg');
+  if (!('serial' in navigator)) { sBtn.disabled = true; sMsg.textContent = 'Is browser me Web Serial nahi hai - Chrome/Edge use karein.'; }
+  sBtn.addEventListener('click', function () {
+    navigator.serial.requestPort().then(function (port) {
+      return port.open({ baudRate: parseInt(document.getElementById('hwBaud').value, 10) || 9600 }).then(function () {
+        sMsg.textContent = 'Connected - scan karo.'; sBtn.textContent = 'Connected';
+        var dec = new TextDecoder(), acc = '', rd = port.readable.getReader(), NL = String.fromCharCode(10), CR = String.fromCharCode(13);
+        (function pump() {
+          rd.read().then(function (r) {
+            if (r.done) { sMsg.textContent = 'Disconnected.'; sBtn.textContent = 'Connect serial scanner'; return; }
+            acc += dec.decode(r.value);
+            acc = acc.split(CR).join(NL);
+            var parts = acc.split(NL); acc = parts.pop();
+            parts.forEach(function (p) { if (p.trim()) handle(p.trim()); });
+            pump();
+          }).catch(function () { sMsg.textContent = 'Serial error.'; sBtn.textContent = 'Connect serial scanner'; });
+        })();
+      });
+    }).catch(function () { sMsg.textContent = 'Connect nahi hua.'; });
+  });
 })();
 </script>
 
@@ -2777,6 +3555,78 @@ document.addEventListener('click', function (e) {
   __deferredPrompt.prompt();
   __deferredPrompt.userChoice.then(function () { __deferredPrompt = null; b.style.display = 'none'; });
 });
+</script>
+<nav class="bnav" id="bnav" aria-label="Quick navigation">
+  <a href="/" data-p="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Home</a>
+  <a href="/billing" data-p="/billing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>Bill</a>
+  <a href="/products/scan-add" data-p="/products/scan-add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></svg>Scan</a>
+  <a href="/products" data-p="/products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>Items</a>
+  <button type="button" id="bnav-more"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>More</button>
+</nav>
+<button type="button" class="totop btn" id="totop" aria-label="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg></button>
+<div class="keys" id="keys" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts"><div class="keys-card">
+  <h3>Keyboard shortcuts</h3>
+  <div class="kr"><span>Quick search / jump anywhere</span><span><span class="kbd">Ctrl</span><span class="kbd">K</span></span></div>
+  <div class="kr"><span>Focus search</span><span class="kbd">/</span></div>
+  <div class="kr"><span>Dashboard</span><span><span class="kbd">g</span><span class="kbd">d</span></span></div>
+  <div class="kr"><span>Billing</span><span><span class="kbd">g</span><span class="kbd">b</span></span></div>
+  <div class="kr"><span>Products</span><span><span class="kbd">g</span><span class="kbd">p</span></span></div>
+  <div class="kr"><span>Scan &amp; Add</span><span><span class="kbd">g</span><span class="kbd">s</span></span></div>
+  <div class="kr"><span>Invoices</span><span><span class="kbd">g</span><span class="kbd">i</span></span></div>
+  <div class="kr"><span>Orders</span><span><span class="kbd">g</span><span class="kbd">o</span></span></div>
+  <div class="kr"><span>This sheet</span><span class="kbd">?</span></div>
+</div></div>
+<script>
+(function () {
+  /* KPI count-up */
+  var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!reduce) {
+    document.querySelectorAll('.card .num').forEach(function (el) {
+      var txt = (el.textContent || '').trim();
+      var m = txt.match(/^([^0-9-]*)([0-9][0-9,]*(?:[.][0-9]+)?)(.*)$/);
+      if (!m) return;
+      var target = parseFloat(m[2].replace(/,/g, '')); if (!isFinite(target) || target === 0) return;
+      var dec = (m[2].split('.')[1] || '').length, commas = m[2].indexOf(',') > -1, t0 = null;
+      function fmt(v) { var s = v.toFixed(dec); if (commas) { var p = s.split('.'); p[0] = Number(p[0]).toLocaleString('en-IN'); s = p.join('.'); } return m[1] + s + m[3]; }
+      function step(ts) { if (t0 === null) t0 = ts; var k = Math.min(1, (ts - t0) / 700); k = 1 - Math.pow(1 - k, 3); el.textContent = fmt(target * k); if (k < 1) requestAnimationFrame(step); else el.textContent = txt; }
+      requestAnimationFrame(step);
+    });
+  }
+  /* charts that could not load (offline / blocked CDN) get a clear message */
+  setTimeout(function () {
+    if (typeof window.Chart !== 'undefined') return;
+    document.querySelectorAll('canvas').forEach(function (cv) {
+      if (cv.closest('.scan-modal')) return;
+      var d = document.createElement('div'); d.className = 'chart-fail';
+      d.textContent = 'Chart load nahi hua - internet check karke page refresh karein.';
+      cv.parentNode.replaceChild(d, cv);
+    });
+  }, 4000);
+  /* back to top */
+  var tt = document.getElementById('totop');
+  window.addEventListener('scroll', function () { tt.classList.toggle('show', window.scrollY > 600); }, { passive: true });
+  tt.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: 'smooth' }); });
+  /* mobile bottom nav */
+  var path = location.pathname.replace(/[/]+$/, '') || '/', best = null;
+  document.querySelectorAll('#bnav a').forEach(function (a) {
+    var p = a.getAttribute('data-p');
+    if (path === p || (p !== '/' && path.indexOf(p + '/') === 0)) { if (!best || p.length > best.getAttribute('data-p').length) best = a; }
+  });
+  if (best) best.classList.add('on');
+  document.getElementById('bnav-more').addEventListener('click', function () { document.body.classList.toggle('nav-open'); });
+  /* shortcuts sheet + g-then-key navigation */
+  var keys = document.getElementById('keys'), gAt = 0;
+  var go = { d: '/', b: '/billing', p: '/products', s: '/products/scan-add', i: '/invoices', o: '/orders' };
+  keys.addEventListener('mousedown', function (e) { if (e.target === keys) keys.classList.remove('open'); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') keys.classList.remove('open');
+    var t = e.target, tag = (t && t.tagName || '').toLowerCase();
+    if (e.ctrlKey || e.metaKey || e.altKey || tag === 'input' || tag === 'textarea' || tag === 'select' || (t && t.isContentEditable)) return;
+    if (e.key === '?') { e.preventDefault(); keys.classList.toggle('open'); return; }
+    if (e.key === 'g') { gAt = Date.now(); return; }
+    if (gAt && Date.now() - gAt < 1200 && go[e.key]) { gAt = 0; location.href = go[e.key]; }
+  });
+})();
 </script>
 </body></html>
 """
@@ -2801,8 +3651,8 @@ def page(title, body, active=""):
         title=title,
         body=body,
         active=active,
-        user_name=session.get("user_name") if user else None,
-        user_email=session.get("user_email") if user else None,
+        user_name=(user["name"] if user else None),
+        user_email=(user["email"] if user else None),
         low_count=low_count,
         t=t,
         lang=session.get("lang", "en"),
@@ -3091,7 +3941,7 @@ def home():
         insights.append("Best seller: %s — %d sold, %s revenue." % (_esc(best["p_name"]), best["units"], _rs(best["rev"])))
 
     # ---- HTML builders ----------------------------------------------------
-    def spark(points, color="#60a5fa"):
+    def spark(points, color="#a5b4fc"):
         return '<canvas class="spark" data-points="%s" data-color="%s"></canvas>' % (
             _esc(json.dumps([int(x) for x in points])), color)
 
@@ -3107,11 +3957,11 @@ def home():
   <div class="card kpi-dark"><div class="card-ico">__ICO_GROWTH__</div><div class="num">%s</div><div class="lbl">Sales Growth</div><div class="cap">%s</div></div>
   <div class="card kpi-dark"><div class="card-ico">__ICO_OUT__</div><div class="num">%d</div><div class="lbl">Items Out of Stock</div><div class="cap">%d low stock (&lt; 10)</div></div>
 </div>""" % (
-        today_sales, spark(d_cnt, "#60a5fa"), wow_chip(orders_7d, orders_prev_7d),
-        _rs(today_revenue), spark(d_rev, "#60a5fa"), wow_chip(rev_7d, rev_prev_7d),
+        today_sales, spark(d_cnt, "#a5b4fc"), wow_chip(orders_7d, orders_prev_7d),
+        _rs(today_revenue), spark(d_rev, "#a5b4fc"), wow_chip(rev_7d, rev_prev_7d),
         _rs(expenses), spark(m_exp, "#fbbf24"), wow_chip(exp_7d, exp_prev_7d),
         growth_txt, growth_cap,
-        out_of_stock, len(low),
+        out_of_stock, max(len(low) - out_of_stock, 0),
     )
     kpi2 = """
 <div class="cards">
@@ -3259,20 +4109,22 @@ def home():
         for s, c, col in (
             ("Delivered", status_counts.get("Delivered", 0), "#22c55e"),
             ("Out for delivery", status_counts.get("Out for delivery", 0), "#f59e0b"),
-            ("Packed", status_counts.get("Packed", 0), "#1d4ed8"),
+            ("Packed", status_counts.get("Packed", 0), "#4f46e5"),
         )
     )
     rev_total = max(sum(r["rev"] for r in rev_split), 1)
     rev_bars = "".join(
-        '<div class="status-bar-row"><span>%s</span><span class="status-bar"><i style="width:%d%%;background:#1d4ed8"></i></span><b>%s</b></div>'
+        '<div class="status-bar-row"><span>%s</span><span class="status-bar"><i style="width:%d%%;background:#4f46e5"></i></span><b>%s</b></div>'
         % (_esc(r["cat"]), int(round(r["rev"] * 100.0 / rev_total)), _rs(r["rev"]))
         for r in rev_split
     )
     alert_rows = "".join(
         '<div class="rail-row"><span>%s</span><span class="low">%d left</span></div>'
         % (_esc(r["p_name"]), r["qty"])
-        for r in low
+        for r in low[:8]
     ) or '<p class="muted">No low-stock items.</p>'
+    if len(low) > 8:
+        alert_rows += '<div class="rail-row"><a href="/notifications">View all %d low-stock items &rarr;</a></div>' % len(low)
     if expiring:
         alert_rows += '<div class="rail-row"><span>%d product(s) expiring soon</span><span class="low">within 30 days</span></div>' % len(expiring)
 
@@ -3310,6 +4162,31 @@ def home():
     )
 
     body = """
+<div class="hero" id="hero">
+  <div class="hero-txt"><span class="hero-eyebrow" id="hero-date"></span><div class="hero-title"><span id="hero-greet">Welcome</span>, __HERO_NAME__</div>
+  <div class="hero-sub">Here is how your shop is doing today.</div></div>
+  <div class="hero-cta"><a class="btn hero-btn" href="/billing">+ New Bill</a><a class="btn hero-btn ghost" href="/products#addProduct">Add Product</a><a class="btn hero-btn ghost" href="/reorder">Reorder List</a></div>
+</div>
+<script>(function(){var h=new Date().getHours(),g=h<5?'Good night':h<12?'Good morning':h<17?'Good afternoon':h<21?'Good evening':'Good night';var d=new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'});var a=document.getElementById('hero-greet'),b=document.getElementById('hero-date');if(a)a.textContent=g;if(b)b.textContent=d;})();</script>
+<div class="insight-row">
+  <div class="panel ai-card"><h3>AI Insights <span class="ai-badge">free AI</span></h3>
+    <div id="aiInsightBox" class="ai-out muted">Get quick tips from your own shop data &mdash; low stock, fast sellers, expiring items.</div>
+    <div class="ai-actions"><button type="button" class="btn btn-small" id="aiInsightBtn">&#10024; Generate insights</button></div>
+  </div>
+  <div class="panel" id="holidayCard" style="display:none"><h3>Upcoming holidays <span class="ai-badge">stock up</span></h3><div id="holidayList"></div></div>
+</div>
+<script>(function(){
+  function esc(t){return String(t).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+  var box=document.getElementById('aiInsightBox'),btn=document.getElementById('aiInsightBtn');
+  window.renderAiTips=function(el,text){var lines=String(text).split(/\\n+/).map(function(l){return l.replace(/^[-*\u2022]\\s*/,'').trim();}).filter(Boolean);el.classList.remove('muted');el.innerHTML='<ul class="ai-tips">'+lines.map(function(l){return '<li>'+esc(l)+'</li>';}).join('')+'</ul>';};
+  if(btn)btn.addEventListener('click',function(){btn.disabled=true;btn.textContent='Thinking\u2026';
+    fetch('/api/ai/insights',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic:'daily'})}).then(function(r){return r.json();}).then(function(d){
+      if(d.reply){window.renderAiTips(box,d.reply);}else{box.classList.add('muted');box.textContent=d.message||'AI unavailable right now.';}
+    }).catch(function(){box.textContent='Could not reach the AI service.';}).then(function(){btn.disabled=false;btn.innerHTML='&#10024; Refresh insights';});});
+  fetch('/api/holidays').then(function(r){return r.json();}).then(function(d){var h=d.holidays||[];if(!h.length)return;
+    document.getElementById('holidayList').innerHTML=h.map(function(x){var when=x.days===0?'Today':x.days===1?'Tomorrow':'in '+x.days+' days';return '<div class="rail-row"><span><b>'+esc(x.name)+'</b><br><span class="muted">'+esc(new Date(x.date+'T00:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',weekday:'short'}))+'</span></span><span class="badge '+(x.days<=7?'badge-amber':'badge-blue')+'">'+when+'</span></div>';}).join('');
+    document.getElementById('holidayCard').style.display='';document.querySelector('.insight-row').classList.add('has-hol');}).catch(function(){});
+})();</script>
 <h2>Dashboard</h2>
 <p class="hint">Overview of your shop — %d products &middot; %d customers &middot; %d categories &middot; %d suppliers.</p>
 <div class="quick-actions">
@@ -3399,7 +4276,7 @@ document.addEventListener('DOMContentLoaded', function () {
   function buildAnalysis() {
     var d = analysisData[curInterval];
     var cfg = { type: curType, data: { labels: d.labels, datasets: [
-      { label: 'Revenue', data: d.revenue, backgroundColor: '#1d4ed8', borderColor: '#1d4ed8', borderWidth: 2, borderRadius: 6, maxBarThickness: 42, fill: false, tension: .35, pointRadius: 3 },
+      { label: 'Revenue', data: d.revenue, backgroundColor: '#4f46e5', borderColor: '#4f46e5', borderWidth: 2, borderRadius: 6, maxBarThickness: 42, fill: false, tension: .35, pointRadius: 3 },
       { label: 'Orders', data: d.counts, backgroundColor: '#94a3b8', borderColor: '#94a3b8', borderWidth: 2, borderRadius: 6, maxBarThickness: 42, fill: false, tension: .35, pointRadius: 3, yAxisID: 'y1' }
     ] }, options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, padding: 14 } }, tooltip: { callbacks: { label: function (c) { return ' ' + c.dataset.label + ': ' + (c.datasetIndex === 0 ? '\u20b9' + c.parsed.y.toLocaleString('en-IN') : c.parsed.y + ' orders'); } } } }, scales: { y: { beginAtZero: true, ticks: { callback: function (v) { return '\u20b9' + v; } } }, y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, ticks: { precision: 0 } }, x: { grid: { display: false } } } } };
     if (analysisChart) { analysisChart.destroy(); }
@@ -3417,19 +4294,19 @@ document.addEventListener('DOMContentLoaded', function () {
   if (revExpEl) {
     var re = __REVEXP_JSON__;
     new Chart(revExpEl, { type: 'bar', data: { labels: re.labels, datasets: [
-      { label: 'Income', data: re.revenue, backgroundColor: '#1d4ed8', borderRadius: 6, maxBarThickness: 40 },
+      { label: 'Income', data: re.revenue, backgroundColor: '#4f46e5', borderRadius: 6, maxBarThickness: 40 },
       { label: 'Outcome', data: re.expenses, backgroundColor: '#94a3b8', borderRadius: 6, maxBarThickness: 40 }
     ] }, options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, padding: 14 } } }, scales: { y: { beginAtZero: true, ticks: { callback: function (v) { return '\u20b9' + v; } } }, x: { grid: { display: false } } } } });
   }
   var catEl = document.getElementById('chartCategory');
   if (catEl) {
     var catData = __CAT_JSON__;
-    new Chart(catEl, { type: 'doughnut', data: { labels: catData.labels, datasets: [{ data: catData.values, backgroundColor: ['#1d4ed8', '#3b82f6', '#0ea5e9', '#f59e0b', '#10b981', '#8b5cf6'], borderWidth: 2, borderColor: '#ffffff' }] }, options: { maintainAspectRatio: false, cutout: '62%', plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, padding: 14, font: { size: 12 } } } } } });
+    new Chart(catEl, { type: 'doughnut', data: { labels: catData.labels, datasets: [{ data: catData.values, backgroundColor: ['#4f46e5', '#6366f1', '#0ea5e9', '#f59e0b', '#10b981', '#8b5cf6'], borderWidth: 2, borderColor: '#ffffff' }] }, options: { maintainAspectRatio: false, cutout: '62%', plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, padding: 14, font: { size: 12 } } } } } });
   }
   var topEl = document.getElementById('chartTopProducts');
   if (topEl) {
     var tp = __TOP_JSON__;
-    new Chart(topEl, { type: 'bar', data: { labels: tp.labels, datasets: [{ label: 'Revenue', data: tp.revenue, backgroundColor: '#16365c', hoverBackgroundColor: '#1d4ed8', borderRadius: 6, maxBarThickness: 40 }] }, options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: function (c) { return ' \u20b9' + c.parsed.x.toLocaleString('en-IN'); } } } }, scales: { x: { beginAtZero: true, ticks: { callback: function (v) { return '\u20b9' + v; } } }, y: { grid: { display: false } } } } });
+    new Chart(topEl, { type: 'bar', data: { labels: tp.labels, datasets: [{ label: 'Revenue', data: tp.revenue, backgroundColor: '#312e81', hoverBackgroundColor: '#4f46e5', borderRadius: 6, maxBarThickness: 40 }] }, options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: function (c) { return ' \u20b9' + c.parsed.x.toLocaleString('en-IN'); } } } }, scales: { x: { beginAtZero: true, ticks: { callback: function (v) { return '\u20b9' + v; } } }, y: { grid: { display: false } } } } });
   }
   var slEl = document.getElementById('chartStockLevel');
   if (slEl) {
@@ -3466,6 +4343,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     for token, icon in icons.items():
         body = body.replace(token, icon)
+    body = body.replace("__HERO_NAME__", _esc((current_user() or {"name": "there"})["name"]))
     return page("Dashboard", body, active="dashboard")
 
 
@@ -4766,34 +5644,97 @@ def products():
         % (_esc(new_code), " aur expiry bhi scan se bhari hai" if new_expiry else "")
         if new_code else ""
     )
-    sql = "SELECT * FROM products WHERE 1=1"
+    where = "WHERE 1=1"
     params = []
     if q:
-        sql += " AND (p_name LIKE ? OR p_id LIKE ? OR barcode LIKE ?)"
+        where += " AND (p_name LIKE ? OR p_id LIKE ? OR barcode LIKE ?)"
         params += ["%" + q + "%", "%" + q + "%", "%" + q + "%"]
     if cat_filter:
-        sql += " AND cat_id=?"
+        where += " AND cat_id=?"
         params.append(cat_filter)
-    sql += " ORDER BY p_id"
-    rows = db.execute(sql, params).fetchall()
+    # Stock-level counts for the (search + category) selection -- computed in
+    # SQL so the page can show one page of rows instead of all 1000+.
+    cnt = db.execute(
+        "SELECT COUNT(*) AS n,"
+        " COALESCE(SUM(CASE WHEN qty >= 10 THEN 1 ELSE 0 END),0) AS n_in,"
+        " COALESCE(SUM(CASE WHEN qty > 0 AND qty < 10 THEN 1 ELSE 0 END),0) AS n_low,"
+        " COALESCE(SUM(CASE WHEN qty <= 0 THEN 1 ELSE 0 END),0) AS n_out"
+        " FROM products " + where, params).fetchone()
+    n_all, n_in, n_low, n_out = cnt["n"], cnt["n_in"], cnt["n_low"], cnt["n_out"]
+    stock_f = request.args.get("stock", "").strip()
+    row_where = where
+    if stock_f == "in":
+        row_where += " AND qty >= 10"
+    elif stock_f == "low":
+        row_where += " AND qty > 0 AND qty < 10"
+    elif stock_f == "out":
+        row_where += " AND qty <= 0"
+    else:
+        stock_f = ""
+    sort_key = request.args.get("sort", "").strip()
+    sort_sql = {
+        "name": "p_name COLLATE NOCASE",
+        "price_hi": "sprice DESC, p_id",
+        "price_lo": "sprice, p_id",
+        "stock_lo": "qty, p_id",
+        "stock_hi": "qty DESC, p_id",
+        "expiry": "(expiry_date IS NULL), expiry_date, p_id",
+    }.get(sort_key)
+    if sort_sql is None:
+        sort_key = ""
+        sort_sql = "LENGTH(p_id), p_id"
+    PER_PAGE = 25
+    n_rows = {"": n_all, "in": n_in, "low": n_low, "out": n_out}[stock_f]
+    n_pages = max(1, (n_rows + PER_PAGE - 1) // PER_PAGE)
+    try:
+        page_no = int(request.args.get("page", "1"))
+    except ValueError:
+        page_no = 1
+    page_no = min(max(page_no, 1), n_pages)
+    rows = db.execute(
+        "SELECT * FROM products " + row_where + " ORDER BY " + sort_sql + " LIMIT ? OFFSET ?",
+        params + [PER_PAGE, (page_no - 1) * PER_PAGE],
+    ).fetchall()
     cats = db.execute("SELECT cat_id, cat_name FROM categories ORDER BY cat_name").fetchall()
     mesures = db.execute("SELECT mesure_name FROM mesures ORDER BY mesure_name").fetchall()
     suppliers = db.execute("SELECT s_name FROM suppliers ORDER BY s_name").fetchall()
     admin = can_see_cost()
     can_del = can_delete()
-    n_in = sum(1 for r in rows if r["qty"] >= 10)
-    n_low = sum(1 for r in rows if 0 < r["qty"] < 10)
-    n_out = sum(1 for r in rows if r["qty"] <= 0)
-    n_tot = max(len(rows), 1)
+    n_tot = max(n_all, 1)
+
+    def _qs(**over):
+        args = {"q": q, "cat": cat_filter, "stock": stock_f, "sort": sort_key, "page": page_no}
+        args.update(over)
+        return "/products?" + urllib.parse.urlencode({k: v for k, v in args.items() if v not in ("", None)})
+
     bar = (
         '<div class="stock-bar"><span class="seg-in" style="width:%.1f%%"></span>'
         '<span class="seg-low" style="width:%.1f%%"></span>'
         '<span class="seg-out" style="width:%.1f%%"></span></div>'
-        '<div class="stock-legend"><span><i class="seg-in"></i>In stock %d</span>'
-        '<span><i class="seg-low"></i>Low stock %d</span>'
-        '<span><i class="seg-out"></i>Out of stock %d</span></div>'
-        % (n_in * 100.0 / n_tot, n_low * 100.0 / n_tot, n_out * 100.0 / n_tot, n_in, n_low, n_out)
+        % (n_in * 100.0 / n_tot, n_low * 100.0 / n_tot, n_out * 100.0 / n_tot)
     )
+    chips = '<div class="filter-chips">' + "".join(
+        '<a class="chip%s" href="%s">%s <b>%d</b></a>' % (
+            " active" if stock_f == key else "", _qs(stock=key, page=1), label, num)
+        for key, label, num in (("", "All", n_all), ("in", "In stock", n_in), ("low", "Low stock", n_low), ("out", "Out of stock", n_out))
+    ) + "</div>"
+    if n_pages > 1:
+        window = sorted({1, n_pages, page_no - 1, page_no, page_no + 1} & set(range(1, n_pages + 1)))
+        links, prev_n = [], 0
+        for n in window:
+            if n - prev_n > 1:
+                links.append("<span class='pg-gap'>&hellip;</span>")
+            links.append("<a class='pg%s' href='%s'>%d</a>" % (" on" if n == page_no else "", _qs(page=n), n))
+            prev_n = n
+        pager_html = (
+            "<div class='srv-pager'><span class='muted'>Showing %d&ndash;%d of %d</span><span class='pg-links'>%s%s%s</span></div>"
+            % ((page_no - 1) * PER_PAGE + 1, min(page_no * PER_PAGE, n_rows), n_rows,
+               ("<a class='pg' href='%s'>&lsaquo; Prev</a>" % _qs(page=page_no - 1)) if page_no > 1 else "",
+               "".join(links),
+               ("<a class='pg' href='%s'>Next &rsaquo;</a>" % _qs(page=page_no + 1)) if page_no < n_pages else "")
+        )
+    else:
+        pager_html = "<div class='srv-pager'><span class='muted'>%d product%s</span></div>" % (n_rows, "" if n_rows == 1 else "s")
     body_rows = ""
     for r in rows:
         cost_cell = "<td class='num'>%s</td>" % _rs(r["price"]) if admin else ""
@@ -4854,18 +5795,22 @@ def products():
   <form method="get" action="/products"><div class="toolbar">
     <div style="display:flex;gap:8px;flex:1;min-width:0"><input name="q" id="productsSearch" placeholder="Search products..." value="%s" style="flex:1;min-width:0"><button type="button" class="btn btn-small btn-ghost ai-mic" data-voice-target="productsSearch" data-voice-lang="en-IN" title="Bol kar likhein"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button></div>
     <select name="cat"><option value="">All categories</option>%s</select>
+    <select name="sort" aria-label="Sort products">%s</select>
+    <input type="hidden" name="stock" value="%s">
     <button type="submit" class="btn-small btn-ghost">Filter</button>
     <a class="btn btn-small btn-ghost" href="/products/import">CSV Import</a>
+    <a class="btn btn-small" href="/products/scan-add">Scan &amp; Add</a>
+    <a class="btn btn-small btn-ghost" href="/products/export.csv">Export CSV</a>
     <button type="button" class="btn btn-small" data-scan-open>Scan Barcode</button>
     <a class="btn btn-small btn-ghost" href="/products/labels?scope=all">Print Labels</a>
     <a class="btn btn-small btn-ghost" href="/products/labels?scope=low">Low-Stock Labels</a>
     <a class="btn btn-small btn-ghost" href="/audit">Stock Audit</a>
   </div></form>
-  <div style="display:flex;gap:8px;align-items:center"><input class="table-filter" id="productsFilter" data-table-filter="productsTable" placeholder="Filter this table..." aria-label="Filter products table" style="flex:1;min-width:0"><button type="button" class="btn btn-small btn-ghost ai-mic" data-voice-target="productsFilter" data-voice-lang="en-IN" title="Bol kar likhein"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button></div>
   %s
-  <table id="productsTable"><tr><th>Code</th><th>Product</th><th>Category</th><th class='num'>Selling Price</th><th>Stock</th><th>Unit</th>%s<th>Supplier</th><th>Expiry</th><th>Barcode / QR</th><th></th></tr>%s</table>
+  <table id="productsTable" data-no-enhance><tr><th>Code</th><th>Product</th><th>Category</th><th class='num'>Selling Price</th><th>Stock</th><th>Unit</th>%s<th>Supplier</th><th>Expiry</th><th>Barcode / QR</th><th></th></tr>%s</table>
+  %s
 </div>
-%s<div class="panel"><h3>Add Product</h3>
+%s<div class="panel" id="addProduct"><h3>Add Product</h3>
   <div class="ocr-toolbar" style="margin-bottom:10px">
     <button type="button" class="btn btn-small" id="ocrBtn">Label Photo se Bharo (OCR)</button>
     <input type="file" id="ocrFile" accept="image/*" capture="environment" style="display:none">
@@ -4893,9 +5838,14 @@ def products():
 """ % (
         _esc(q),
         _options(cats, "cat_id", "cat_name", cat_filter or None),
-        bar,
+        "".join('<option value="%s"%s>%s</option>' % (k, " selected" if k == sort_key else "", lab) for k, lab in (
+            ("", "Sort: Code"), ("name", "Name A-Z"), ("price_hi", "Price: high to low"), ("price_lo", "Price: low to high"),
+            ("stock_lo", "Stock: low first"), ("stock_hi", "Stock: high first"), ("expiry", "Expiry: soonest"))),
+        _esc(stock_f),
+        chips + bar,
         cost_th,
         body_rows if body_rows else "<tr><td colspan='11' class='muted'>No products match.</td></tr>",
+        pager_html,
         new_code_notice,
         _esc(new_name),
         "",
@@ -4909,6 +5859,427 @@ def products():
                 json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])) + OCR_SCRIPT + AI_SCRIPT,
     )
     return page("Products", body, active="products")
+
+
+def _csv_safe(v):
+    """Neutralise spreadsheet formula injection (=, +, -, @ at cell start)."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@"):
+        return "'" + v
+    return v
+
+
+@app.route("/products/export.csv")
+def products_csv():
+    """Download the full product list (respects the cost-price permission)."""
+    db = get_db()
+    rows = db.execute("SELECT * FROM products ORDER BY LENGTH(p_id), p_id").fetchall()
+    show_cost = can_see_cost()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    head = ["Code", "Product", "Category", "Selling Price"] + (["Cost Price"] if show_cost else []) + [
+        "Stock", "Unit", "Supplier", "Expiry", "Barcode", "Description"]
+    w.writerow(head)
+    for r in rows:
+        w.writerow([_csv_safe(x) for x in (
+            [r["p_id"], r["p_name"], r["cat_name"], r["sprice"]] + ([r["price"]] if show_cost else []) + [
+                r["qty"], r["mesure"], r["supplier"], r["expiry_date"], r["barcode"], r["p_desc"]])])
+    return app.response_class(
+        buf.getvalue(), mimetype="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="products.csv"'},
+    )
+
+
+SCAN_ADD_HTML = """
+<h2>Scan &amp; Add</h2>
+<p class="hint">Scan a product &mdash; name, pack size, expiry and category fill in by themselves, then it is saved. Re-scan something you already stock and it just adds stock. A USB / Bluetooth barcode scanner works too: just scan, the cursor is always ready.</p>
+<div class="sa-grid">
+  <div class="panel sa-cam">
+    <h3>Scanner <span class="ai-badge" id="saCount">0 added</span></h3>
+    <div id="saReader" class="sa-reader"></div>
+    <p id="saStatus" class="hint" style="padding-left:0" role="status">Starting camera&hellip;</p>
+    <div class="sa-manual"><input id="saCode" placeholder="Scan with a barcode gun or type a code, then press Enter" autocomplete="off" inputmode="numeric" aria-label="Barcode"><button type="button" class="btn btn-small" id="saGo">Look up</button></div>
+    <div class="sa-opts">
+      <label><input type="checkbox" id="saAuto" checked> Auto-save after 4 seconds</label>
+      <label>Stock for new items <input type="number" id="saQty" min="1" value="1" style="width:84px;height:36px"></label>
+    </div>
+  </div>
+  <div class="panel sa-card" id="saCard"><div class="sa-empty"><div class="sa-ico">&#128722;</div><b>Waiting for a scan</b><span class="muted">The product will appear here.</span></div></div>
+</div>
+<div class="panel"><h3>Added in this session</h3><div id="saLog" class="muted">Nothing yet.</div></div>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+<script>
+(function () {
+  var CATS = __CATS__;
+  var $ = function (id) { return document.getElementById(id); };
+  var card = $('saCard'), status = $('saStatus'), codeIn = $('saCode'), qtyIn = $('saQty'), autoChk = $('saAuto');
+  var added = 0, current = null, timer = null, scanner = null, busy = false, lastCode = '', lastAt = 0;
+  try { autoChk.checked = localStorage.getItem('sa-auto') !== '0'; qtyIn.value = localStorage.getItem('sa-qty') || '1'; } catch (e) {}
+  autoChk.addEventListener('change', function () { try { localStorage.setItem('sa-auto', autoChk.checked ? '1' : '0'); } catch (e) {} if (!autoChk.checked) cancelTimer(); });
+  qtyIn.addEventListener('change', function () { try { localStorage.setItem('sa-qty', qtyIn.value); } catch (e) {} });
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function say(m, err) { status.textContent = m; status.classList.toggle('scan-error', !!err); }
+  function beep() { try { var a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.value = .06; o.start(); setTimeout(function () { o.stop(); a.close(); }, 110); if (navigator.vibrate) navigator.vibrate(40); } catch (e) {} }
+  function cancelTimer() { if (timer) { clearInterval(timer); timer = null; } var c = $('saCountdown'); if (c) c.textContent = ''; }
+  function ready() { cancelTimer(); current = null; busy = false; codeIn.value = ''; codeIn.focus(); if (scanner && scanner.getState && scanner.getState() === 2) { try { scanner.resume(); } catch (e) {} } say('Ready \\u2014 scan the next product.'); }
+  function empty() { card.innerHTML = '<div class="sa-empty"><div class="sa-ico">&#128722;</div><b>Waiting for a scan</b><span class="muted">The product will appear here.</span></div>'; }
+  function logAdd(text) { var l = $('saLog'); if (!added) { l.className = ''; l.innerHTML = ''; } added++; $('saCount').textContent = added + ' added'; var d = document.createElement('div'); d.className = 'rail-row'; d.innerHTML = text; l.insertBefore(d, l.firstChild); }
+
+  function lookup(code) {
+    code = (code || '').trim(); if (!code || busy) return;
+    var now = Date.now(); if (code === lastCode && now - lastAt < 2500) return; lastCode = code; lastAt = now;
+    busy = true; cancelTimer(); beep(); say('Looking up ' + code + '\\u2026');
+    if (scanner && scanner.getState && scanner.getState() === 2) { try { scanner.pause(true); } catch (e) {} }
+    fetch('/api/product/scan-info?code=' + encodeURIComponent(code)).then(function (r) { return r.json(); }).then(function (d) {
+      if (d.error) { say(d.error, true); busy = false; return; }
+      if (d.status === 'exists') showExists(d); else showNew(d, code);
+    }).catch(function () { say('Could not look that up. Check your connection.', true); busy = false; });
+  }
+
+  function showExists(d) {
+    current = d;
+    card.innerHTML = '<div class="sa-found"><span class="badge badge-green">Already in stock</span><h3 style="margin:10px 0 4px">' + esc(d.name) + '</h3>' +
+      '<p class="muted" style="margin:0 0 14px">' + esc(d.code) + ' &middot; ' + esc(d.category || '') + ' &middot; ' + esc(d.price_display) + ' &middot; stock <b>' + esc(d.stock) + '</b> ' + esc(d.unit || '') + '</p>' +
+      '<div class="sa-row"><label>Add stock<input type="number" id="saAddQty" min="1" value="1"></label><button type="button" class="btn" id="saAddStock">Add stock</button><button type="button" class="btn btn-ghost" id="saSkip">Skip</button></div></div>';
+    var q = $('saAddQty'); q.focus(); q.select();
+    function go() { var n = parseInt(q.value, 10) || 1; fetch('/api/product/add-stock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: d.code, qty: n }) }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j.ok) { if (window.showToast) window.showToast(j.name + ': +' + n + ' \\u2192 stock ' + j.stock); logAdd('<span><b>' + esc(j.name) + '</b> <span class="muted">+' + n + ' stock</span></span><span class="badge badge-blue">now ' + j.stock + '</span>'); empty(); ready(); }
+      else { say(j.error || 'Could not add stock.', true); } }); }
+    $('saAddStock').addEventListener('click', go); q.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    $('saSkip').addEventListener('click', function () { empty(); ready(); });
+    say('Found in your shop. Add stock or skip.');
+  }
+
+  function showNew(d, code) {
+    current = d;
+    var opts = '<option value="">Choose category\\u2026</option>' + CATS.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>'; }).join('');
+    var lastCat = ''; try { lastCat = localStorage.getItem('sa-cat') || ''; } catch (e) {}
+    card.innerHTML = '<div class="sa-new">' +
+      '<div class="sa-head">' + (d.image ? '<img src="' + esc(d.image) + '" alt="" class="sa-img" referrerpolicy="no-referrer">' : '<div class="sa-img sa-img-ph">&#128230;</div>') +
+      '<div><span class="badge badge-amber">New product</span><div class="muted" style="margin-top:6px;font-size:12.5px">Barcode ' + esc(d.barcode || code) + (d.name_source ? ' &middot; name from ' + (d.name_source === 'openfoodfacts' ? 'OpenFoodFacts' : 'India catalogue') : '') + '</div></div></div>' +
+      '<div class="form-grid" style="margin-top:14px">' +
+      '<div class="field" style="grid-column:1/-1"><label>Product name</label><input id="saName" value="' + esc(d.name) + '" placeholder="Type the product name" autocomplete="off"></div>' +
+      '<div class="field"><label>Category <span class="muted" id="saCatNote"></span></label><select id="saCat">' + opts + '</select></div>' +
+      '<div class="field"><label>Selling price (\\u20b9) <span class="muted" id="saPriceNote"></span></label><input id="saPrice" type="number" min="0" step="0.01" placeholder="e.g. 45"></div>' +
+      '<div class="field"><label>Stock</label><input id="saStock" type="number" min="0" value="' + esc(parseInt(qtyIn.value, 10) || 1) + '"></div>' +
+      '<div class="field"><label>Expiry date</label><input id="saExp" type="date" value="' + esc(d.expiry || '') + '"></div></div>' +
+      '<div class="sa-row" style="margin-top:14px"><button type="button" class="btn" id="saSave">Add product</button><button type="button" class="btn btn-ghost" id="saSkip">Skip</button><span class="muted" id="saCountdown"></span></div></div>';
+    var cat = $('saCat'), name = $('saName'), price = $('saPrice');
+    if (d.category_id) { cat.value = d.category_id; $('saCatNote').textContent = '(auto)'; } else if (lastCat) { cat.value = lastCat; }
+    ['input', 'change'].forEach(function (ev) { card.addEventListener(ev, function (e) { if (e.target.id === 'saPrice') $('saPriceNote').textContent = ''; if (e.target.id === 'saCat') $('saCatNote').textContent = ''; cancelTimer(); }); });
+    $('saSkip').addEventListener('click', function () { empty(); ready(); });
+    $('saSave').addEventListener('click', save);
+    card.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); save(); } });
+    function guess() {
+      var n = name.value.trim(); if (!n) return;
+      $('saPriceNote').textContent = '(asking AI\\u2026)';
+      fetch('/api/ai/product-guess', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: n, have_category: !!cat.value }) }).then(function (r) { return r.json(); }).then(function (g) {
+        if (!document.body.contains(price) || name.value.trim() !== n) return;
+        if (g.price && !price.value) { price.value = g.price; $('saPriceNote').textContent = '(AI est. \\u2014 verify)'; } else if (!price.value) { $('saPriceNote').textContent = ''; }
+        if (g.category_id && !cat.value) { cat.value = g.category_id; $('saCatNote').textContent = '(AI)'; }
+        maybeAuto();
+      }).catch(function () { $('saPriceNote').textContent = ''; });
+    }
+    function maybeAuto() {
+      if (!autoChk.checked || !name.value.trim() || !cat.value || !(parseFloat(price.value) > 0)) { if (!price.value) price.focus(); return; }
+      var left = 4; cancelTimer(); var c = $('saCountdown');
+      c.innerHTML = 'Saving in <b>' + left + '</b>s \\u2014 edit anything to cancel';
+      timer = setInterval(function () { left--; if (left <= 0) { cancelTimer(); save(); } else if (c) c.innerHTML = 'Saving in <b>' + left + '</b>s \\u2014 edit anything to cancel'; }, 1000);
+    }
+    function save() {
+      cancelTimer();
+      var n = name.value.trim(), p = parseFloat(price.value);
+      if (!n) { say('Enter the product name.', true); name.focus(); return; }
+      if (!cat.value) { say('Choose a category.', true); cat.focus(); return; }
+      if (!(p >= 0) || price.value === '') { say('Enter the selling price.', true); price.focus(); return; }
+      $('saSave').disabled = true;
+      fetch('/api/product/quick-add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: n, cat_id: cat.value, sprice: p, qty: parseInt($('saStock').value, 10) || 0, expiry_date: $('saExp').value || '', barcode: current && current.barcode || '' }) }).then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }); }).then(function (res) {
+        if (res.s === 201 && res.j.created) { try { localStorage.setItem('sa-cat', cat.value); } catch (e) {} if (window.showToast) window.showToast('Added ' + res.j.name + ' (' + res.j.code + ')'); logAdd('<span><b>' + esc(res.j.name) + '</b> <span class="muted">' + esc(res.j.code) + ' &middot; ' + esc(res.j.category) + '</span></span><span class="badge badge-green">' + esc(res.j.price_display) + '</span>'); empty(); ready(); }
+        else { $('saSave').disabled = false; say(res.j.error || 'Could not add the product.', true); }
+      }).catch(function () { $('saSave').disabled = false; say('Network problem \\u2014 try again.', true); });
+    }
+    name.addEventListener('change', function () { if (!price.value) guess(); });
+    busy = false;
+    if (d.name) { say('Filled from ' + (d.name_source === 'openfoodfacts' ? 'OpenFoodFacts' : 'the India catalogue') + '. Checking price\\u2026'); guess(); }
+    else { say('This barcode is not in any free database \\u2014 type the name once.', false); name.focus(); }
+  }
+
+  codeIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); lookup(codeIn.value); } });
+  $('saGo').addEventListener('click', function () { lookup(codeIn.value); });
+  function startCam() {
+    if (!window.Html5Qrcode) { if (startCam.tries++ < 20) { setTimeout(startCam, 400); } else { say('Camera scanner could not load (offline?). Type or scan the code in the box below.', true); } return; }
+    scanner = new Html5Qrcode('saReader', { verbose: false });
+    scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 140 } }, function (txt) { lookup(txt); }, function () {}).then(function () { say('Point the camera at a barcode.'); }).catch(function () { say('Camera not available \\u2014 use the box below (a barcode gun works).', true); });
+  }
+  startCam.tries = 0; startCam();
+  window.addEventListener('beforeunload', function () { try { if (scanner) scanner.stop(); } catch (e) {} });
+  codeIn.focus();
+})();
+</script>
+"""
+
+
+# ---------------------------------------------------------------------------
+# Scan & Add -- one scan fills everything it can and saves the product.
+#   name/brand/pack size : India catalogue -> OpenFoodFacts (free, no key)
+#   expiry               : GS1 barcodes (AI 17)
+#   category             : keyword match on the shop's own categories, then AI
+#   price                : NO free source has Indian prices, so an AI estimate
+#                          is offered (clearly labelled) -- the owner verifies.
+# A product that is already in the shop just gets +qty stock.
+# ---------------------------------------------------------------------------
+_CATEGORY_HINTS = [
+    (("biscuit", "cookie", "chips", "snack", "namkeen", "noodle", "pasta", "rice", "atta", "flour", "dal", "pulse", "oil", "ghee",
+      "sugar", "salt", "spice", "masala", "tea", "coffee", "juice", "drink", "beverage", "milk", "butter", "cheese", "chocolate",
+      "candy", "jam", "sauce", "ketchup", "cereal", "oats", "food", "soda", "cola"),
+     ("grocer", "food", "snack", "beverage", "kirana", "staple", "dairy")),
+    (("soap", "shampoo", "conditioner", "cream", "lotion", "toothpaste", "toothbrush", "deodorant", "perfume", "facewash",
+      "face wash", "hair", "razor", "sanitary", "talc", "cosmetic", "beauty", "lipstick"),
+     ("personal", "care", "beauty", "cosmetic", "health", "hygiene")),
+    (("detergent", "cleaner", "dishwash", "dish wash", "harpic", "phenyl", "mop", "broom", "bucket", "scrub", "brush",
+      "cooker", "kadhai", "tawa", "utensil", "container", "plate", "steel", "kitchen"),
+     ("home", "kitchen", "house", "clean", "utensil", "steel")),
+    (("bulb", "led", "wire", "cable", "switch", "fan", "charger", "battery", "adapter", "plug", "heater",
+      "mixer", "electric", "extension"),
+     ("electr", "appliance", "gadget")),
+    (("pen", "pencil", "notebook", "eraser", "marker", "glue", "stapler", "register", "diary"),
+     ("stationer", "office", "school")),
+]
+
+
+def _guess_category_keywords(db, *texts):
+    """(cat_id, 'keywords') when a shop category clearly matches, else (None, None)."""
+    blob = " ".join(t for t in texts if t).lower()
+    if not blob:
+        return None, None
+    words = set()
+    for w in re.findall(r"[a-z]+", blob):
+        words.add(w)
+        if w.endswith("s") and len(w) > 3:
+            words.add(w[:-1])
+    cats = db.execute("SELECT cat_id, cat_name FROM categories").fetchall()
+    best, best_score = None, 0
+    for c in cats:
+        cname = (c["cat_name"] or "").lower()
+        score = 0
+        for tok in re.findall(r"[a-z]{3,}", cname):  # category word appears in the product text
+            stem = tok[:-1] if tok.endswith("s") else tok
+            if stem in blob:
+                score += 3
+        for keys, cat_words in _CATEGORY_HINTS:
+            if any(cw in cname for cw in cat_words) and any((k in blob if " " in k else k in words) for k in keys):
+                score += 2
+        if score > best_score:
+            best, best_score = c["cat_id"], score
+    return (best, "keywords") if best else (None, None)
+
+
+def _find_product_row(db, code, lookup_code):
+    for cand in _barcode_candidates(lookup_code):
+        row = db.execute("SELECT * FROM products WHERE UPPER(p_id)=UPPER(?)", (cand,)).fetchone()
+        if row is None:
+            row = db.execute("SELECT * FROM products WHERE barcode=?", (cand,)).fetchone()
+        if row is not None:
+            return row
+    return db.execute("SELECT * FROM products WHERE p_name=?", (code,)).fetchone()
+
+
+@app.route("/api/product/scan-info")
+def product_scan_info():
+    """Everything one scan can tell us. status 'exists' (already in the shop) or 'new'."""
+    code = request.args.get("code", "").strip()
+    if not code or len(code) > 120:
+        return jsonify({"error": "code missing"}), 400
+    gs1 = parse_gs1(code)
+    lookup = gs1["gtin"] or code
+    db = get_db()
+    row = _find_product_row(db, code, lookup)
+    if row is not None:
+        return jsonify({"status": "exists", "code": row["p_id"], "name": row["p_name"], "stock": row["qty"],
+                        "price": row["sprice"], "price_display": _rs(row["sprice"]), "unit": row["mesure"],
+                        "category": row["cat_name"], "barcode": row["barcode"]})
+    digits = re.fullmatch(r"\d{6,14}", lookup) is not None
+    name = _catalogue_name(lookup) if digits else None
+    source = "catalogue" if name else None
+    brand = quantity = image = category_hint = ""
+    if digits and re.fullmatch(r"\d{8,14}", lookup):
+        off = openfoodfacts_lookup(lookup)
+        if off:
+            brand, quantity, image, category_hint = off["brand"], off["quantity"], off["image"], off["category"]
+            if not name:
+                name, source = off["name"], "openfoodfacts"
+    full_name = name or ""
+    if full_name and quantity and quantity.lower().replace(" ", "") not in full_name.lower().replace(" ", ""):
+        full_name = "%s %s" % (full_name, quantity)
+    cat_id, cat_src = _guess_category_keywords(db, full_name, brand, category_hint)
+    return jsonify({
+        "status": "new", "barcode": lookup if digits else None, "name": full_name, "brand": brand,
+        "quantity": quantity, "image": image, "name_source": source, "expiry": gs1["expiry"],
+        "category_id": cat_id, "category_source": cat_src,
+    })
+
+
+@app.route("/api/ai/product-guess", methods=["POST"])
+def api_ai_product_guess():
+    """AI helper for a new product: typical MRP (rupees) + best shop category.
+    Both are suggestions the owner can change -- nothing is saved here."""
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name", "") or "").strip()[:120]
+    if not name:
+        return jsonify({"error": "name missing"}), 400
+    db = get_db()
+    cats = db.execute("SELECT cat_id, cat_name FROM categories ORDER BY cat_name").fetchall()
+    want_cat = not data.get("have_category")
+    prompt = (
+        "You help an Indian retail shop owner. Product: %s.\n"
+        "Reply with ONLY a JSON object like {\"mrp\": 45, \"category\": \"Grocery\"}.\n"
+        "mrp = the typical maximum retail price in Indian rupees for this exact product and pack size (a single number, or null if unsure).\n"
+        % name
+    )
+    if want_cat and cats:
+        prompt += "category = exactly one name from this list: %s.\n" % ", ".join(c["cat_name"] for c in cats)
+    text, info = _ai_complete(prompt, max_tokens=80)
+    if text is None:
+        return jsonify({"price": None, "category_id": None, "provider": None,
+                        "error": "no_key" if info == "no_key" else "ai_error"})
+    price, cat_id = None, None
+    m = re.search(r"\{.*?\}", text, re.S)
+    if m:
+        try:
+            obj = json.loads(m.group(0))
+            mrp = obj.get("mrp")
+            if isinstance(mrp, (int, float)) and 0 < mrp <= 100000:
+                price = round(float(mrp), 2)
+            cname = str(obj.get("category") or "").strip().lower()
+            for c in cats:
+                if cname and cname == (c["cat_name"] or "").lower():
+                    cat_id = c["cat_id"]
+        except ValueError:
+            pass
+    return jsonify({"price": price, "category_id": cat_id, "provider": info})
+
+
+@app.route("/api/product/add-stock", methods=["POST"])
+def product_add_stock():
+    """+qty on an existing product (re-scan of something already in the shop)."""
+    data = request.get_json(silent=True) or {}
+    code = str(data.get("code", "") or "").strip()
+    try:
+        qty = int(data.get("qty", 1))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Quantity must be a number."}), 400
+    if qty < 1 or qty > 100000:
+        return jsonify({"ok": False, "error": "Quantity must be between 1 and 100000."}), 400
+    db = get_db()
+    row = db.execute("SELECT p_id, p_name, qty FROM products WHERE p_id=?", (code,)).fetchone()
+    if row is None:
+        return jsonify({"ok": False, "error": "Product not found."}), 404
+    db.execute("UPDATE products SET qty = qty + ? WHERE p_id=?", (qty, code))
+    db.commit()
+    log_activity(db, "product", "Scan restock %s +%d" % (row["p_name"], qty))
+    log_stock(db, code, row["p_name"], qty, "Scan & Add restock")
+    db.commit()
+    return jsonify({"ok": True, "name": row["p_name"], "stock": row["qty"] + qty})
+
+
+@app.route("/products/scan-add")
+def scan_add():
+    db = get_db()
+    cats = db.execute("SELECT cat_id, cat_name FROM categories ORDER BY cat_name").fetchall()
+    body = SCAN_ADD_HTML.replace("__CATS__", json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats]).replace("</", "<\\/"))
+    return page("Scan & Add", body, active="scanadd")
+
+
+REORDER_TARGET = 30  # restock up to this many units
+
+
+REORDER_AI_JS = """<script>(function(){var b=document.getElementById('aiReorderBtn');if(!b)return;
+b.addEventListener('click',function(){var p=document.getElementById('aiReorderPanel'),o=document.getElementById('aiReorderOut');p.style.display='';o.classList.add('muted');o.textContent='Thinking\u2026';b.disabled=true;
+fetch('/api/ai/insights',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic:'reorder'})}).then(function(r){return r.json();}).then(function(d){
+if(d.reply&&window.renderAiTips){window.renderAiTips(o,d.reply);}else{o.textContent=d.message||'AI unavailable right now.';}}).catch(function(){o.textContent='Could not reach the AI service.';}).then(function(){b.disabled=false;});});})();</script>"""
+
+
+def _reorder_items(db):
+    rows = db.execute(
+        "SELECT p_id, p_name, qty, price, supplier, mesure FROM products WHERE qty < 10 ORDER BY qty, p_name"
+    ).fetchall()
+    items = []
+    for r in rows:
+        items.append({
+            "p_id": r["p_id"], "p_name": r["p_name"], "qty": r["qty"], "unit": r["mesure"] or "",
+            "supplier": r["supplier"] or "", "cost": r["price"] or 0,
+            "suggest": max(REORDER_TARGET - r["qty"], 10),
+        })
+    return items
+
+
+@app.route("/reorder")
+def reorder():
+    """Low-stock products grouped by supplier, with a suggested quantity and a one-click restock."""
+    db = get_db()
+    items = _reorder_items(db)
+    suppliers = [r["s_name"] for r in db.execute("SELECT s_name FROM suppliers ORDER BY s_name").fetchall()]
+    known = set(suppliers)
+    groups = {}
+    for it in items:
+        groups.setdefault(it["supplier"] if it["supplier"] in known else "", []).append(it)
+    total_cost = sum(i["suggest"] * i["cost"] for i in items)
+    n_out = sum(1 for i in items if i["qty"] <= 0)
+    cards = (
+        '<div class="cards">'
+        '<div class="card c4"><div class="num">%d</div><div class="lbl">Items to reorder</div><div class="cap">%d already out of stock</div></div>'
+        '<div class="card c3"><div class="num">%d</div><div class="lbl">Suppliers involved</div><div class="cap">grouped below</div></div>'
+        '<div class="card c1"><div class="num">%s</div><div class="lbl">Estimated cost</div><div class="cap">restocking each to %d units</div></div>'
+        '</div>' % (len(items), n_out, len([g for g in groups if g]), _rs(total_cost), REORDER_TARGET)
+    )
+    sections = ""
+    for sname in sorted(groups, key=lambda x: (x == "", x)):
+        rows_html = ""
+        for it in groups[sname]:
+            sup_cell = (
+                "<input type='hidden' name='s_name' value='%s'>" % _esc(sname) if sname else
+                "<select name='s_name' aria-label='Supplier'>%s</select>" % "".join(
+                    "<option>%s</option>" % _esc(x) for x in suppliers)
+            )
+            rows_html += (
+                "<tr><td>%s</td><td>%s</td><td>%s <b>%d</b></td><td class='num'>%s</td>"
+                "<td><form method='post' action='/purchase' style='display:flex;gap:8px;align-items:center'>"
+                "<input type='hidden' name='p_id' value='%s'><input type='hidden' name='next' value='/reorder'>%s"
+                "<input name='qty' type='number' min='1' value='%d' style='width:84px' aria-label='Quantity'>"
+                "<button type='submit' class='btn-small'>Restock</button></form></td></tr>"
+                % (_esc(it["p_id"]), _esc(it["p_name"]), _stock_pill(it["qty"]), it["qty"],
+                   _rs(it["suggest"] * it["cost"]), _esc(it["p_id"]), sup_cell, it["suggest"])
+            )
+        sections += (
+            "<div class='panel'><h3>%s <span class='muted'>&middot; %d item%s</span></h3>"
+            "<table data-no-enhance><tr><th>Code</th><th>Product</th><th>Stock</th><th class='num'>Est. cost</th><th>Restock</th></tr>%s</table></div>"
+            % (_esc(sname) if sname else "No supplier assigned", len(groups[sname]), "" if len(groups[sname]) == 1 else "s", rows_html)
+        )
+    if not items:
+        sections = "<div class='panel'><p class='muted'>Everything is well stocked \u2014 nothing to reorder.</p></div>"
+    body = (
+        "<h2>Reorder List</h2><p class='hint'>Low-stock products grouped by supplier. Edit the quantity and press Restock "
+        "\u2014 stock goes up and a purchase is recorded.</p>"
+        "<div class='toolbar'><a class='btn btn-small btn-ghost' href='/reorder/export.csv'>Export CSV</a>"
+        "<button type='button' class='btn btn-small btn-ghost' onclick='window.print()'>Print</button>"
+        "<button type='button' class='btn btn-small' id='aiReorderBtn'>&#10024; AI restock advice</button></div>"
+        "<div class='panel ai-card' id='aiReorderPanel' style='display:none'><h3>AI restock advice <span class='ai-badge'>free AI</span></h3><div id='aiReorderOut' class='ai-out'></div></div>"
+        + cards + sections + REORDER_AI_JS
+    )
+    return page("Reorder List", body, active="reorder")
+
+
+@app.route("/reorder/export.csv")
+def reorder_csv():
+    items = _reorder_items(get_db())
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Supplier", "Code", "Product", "Current Stock", "Unit", "Suggested Qty"])
+    for i in sorted(items, key=lambda x: (x["supplier"] == "", x["supplier"], x["p_name"])):
+        w.writerow([_csv_safe(x) for x in (i["supplier"], i["p_id"], i["p_name"], i["qty"], i["unit"], i["suggest"])])
+    return app.response_class(
+        buf.getvalue(), mimetype="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="reorder-list.csv"'},
+    )
 
 
 @app.route("/products/labels")
@@ -5851,6 +7222,9 @@ def purchase():
         log_stock(db, p_id, product["p_name"], qty, "Purchase from %s" % s_name)
         db.commit()
         flash("%d x %s purchased from %s. New stock: %d." % (qty, product["p_name"], s_name, product["qty"] + qty))
+        nxt = request.form.get("next", "")
+        if nxt in ("/reorder",):
+            return redirect(nxt)
         return redirect(url_for("purchase"))
     history = db.execute("SELECT * FROM purchases ORDER BY id DESC").fetchall()
     products = db.execute("SELECT p_id, p_name, qty FROM products ORDER BY p_name").fetchall()
@@ -6395,12 +7769,12 @@ document.addEventListener('DOMContentLoaded', function () {
   var m = __MONTHS_JSON__;
   var mEl = document.getElementById('chartMonthly');
   if (mEl) {
-    new Chart(mEl, { type: 'bar', data: { labels: m.labels, datasets: [{ label: 'Revenue', data: m.revenue, backgroundColor: '#1d4ed8', borderRadius: 6, maxBarThickness: 40 }] }, options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: function (c) { return ' \u20b9' + c.parsed.y.toLocaleString('en-IN'); } } } }, scales: { y: { beginAtZero: true, ticks: { callback: function (v) { return '\u20b9' + v; } } }, x: { grid: { display: false } } } } });
+    new Chart(mEl, { type: 'bar', data: { labels: m.labels, datasets: [{ label: 'Revenue', data: m.revenue, backgroundColor: '#4f46e5', borderRadius: 6, maxBarThickness: 40 }] }, options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: function (c) { return ' \u20b9' + c.parsed.y.toLocaleString('en-IN'); } } } }, scales: { y: { beginAtZero: true, ticks: { callback: function (v) { return '\u20b9' + v; } } }, x: { grid: { display: false } } } } });
   }
   var pEl = document.getElementById('chartPvS');
   if (pEl) {
     new Chart(pEl, { type: 'bar', data: { labels: m.labels, datasets: [
-      { label: 'Sales', data: m.revenue, backgroundColor: '#16365c', borderRadius: 6, maxBarThickness: 36 },
+      { label: 'Sales', data: m.revenue, backgroundColor: '#312e81', borderRadius: 6, maxBarThickness: 36 },
       { label: 'Purchases', data: m.expenses, backgroundColor: '#94a3b8', borderRadius: 6, maxBarThickness: 36 }
     ] }, options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, padding: 14 } } }, scales: { y: { beginAtZero: true, ticks: { callback: function (v) { return '\u20b9' + v; } } }, x: { grid: { display: false } } } } });
   }
@@ -6771,6 +8145,35 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = "openai/gpt-oss-20b"
 
 
+# Keyless free fallback (Pollinations text API, OpenAI-compatible, no signup).
+# Used only when no Gemini/Groq key is configured or both fail. Disable with
+# AI_KEYLESS=0 or the Settings checkbox (questions then never leave the shop).
+POLLINATIONS_URL = "https://text.pollinations.ai/openai"
+AI_KEYLESS_ENV = os.environ.get("AI_KEYLESS", "1").strip() != "0"
+
+
+def _saved_setting(name):
+    """A shop setting from the DB, only inside a request. Never raises."""
+    try:
+        if has_request_context():
+            return get_setting(get_db(), name)
+    except Exception:
+        pass
+    return ""
+
+
+def _gemini_key():
+    return GEMINI_API_KEY or _saved_setting("gemini_api_key")
+
+
+def _groq_key():
+    return GROQ_API_KEY or _saved_setting("groq_api_key")
+
+
+def _keyless_enabled():
+    return AI_KEYLESS_ENV and _saved_setting("ai_keyless") != "off"
+
+
 def _ai_post_json(url, payload, headers):
     """POST JSON, return parsed JSON or None. Never raises."""
     try:
@@ -6786,11 +8189,12 @@ def _ai_post_json(url, payload, headers):
 
 def _gemini_complete(prompt, max_tokens):
     """Free-tier Gemini. Returns the reply text or None."""
-    if not GEMINI_API_KEY:
+    key = _gemini_key()
+    if not key:
         return None
     for model in GEMINI_MODELS:
         data = _ai_post_json(
-            GEMINI_URL % model + "?key=" + urllib.parse.quote(GEMINI_API_KEY),
+            GEMINI_URL % model + "?key=" + urllib.parse.quote(key),
             {"contents": [{"parts": [{"text": prompt}]}],
              "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.7}},
             {"Content-Type": "application/json"},
@@ -6809,7 +8213,8 @@ def _gemini_complete(prompt, max_tokens):
 def _groq_complete(prompt, max_tokens):
     """Free-tier Groq (openai/gpt-oss-20b, OpenAI-compatible). Returns
     the reply text or None."""
-    if not GROQ_API_KEY:
+    key = _groq_key()
+    if not key:
         return None
     data = _ai_post_json(
         GROQ_URL,
@@ -6817,10 +8222,25 @@ def _groq_complete(prompt, max_tokens):
          "messages": [{"role": "user", "content": prompt}],
          "max_tokens": max_tokens, "temperature": 0.7},
         {"Content-Type": "application/json",
-         "Authorization": "Bearer " + GROQ_API_KEY},
+         "Authorization": "Bearer " + key},
     )
     if not data:
         return None
+    try:
+        text = data["choices"][0]["message"]["content"].strip()
+    except (KeyError, IndexError, TypeError):
+        return None
+    return text or None
+
+
+def _keyless_complete(prompt, max_tokens):
+    """Free public AI, no key. Returns text or None."""
+    data = _ai_post_json(
+        POLLINATIONS_URL,
+        {"model": "openai", "messages": [{"role": "user", "content": prompt}],
+         "max_tokens": max_tokens, "temperature": 0.7},
+        {"Content-Type": "application/json", "User-Agent": "SalesInventoryApp/1.0"},
+    )
     try:
         text = data["choices"][0]["message"]["content"].strip()
     except (KeyError, IndexError, TypeError):
@@ -6838,7 +8258,11 @@ def _ai_complete(prompt, max_tokens=400):
     text = _groq_complete(prompt, max_tokens)
     if text:
         return text, "groq"
-    if not GEMINI_API_KEY and not GROQ_API_KEY:
+    if _keyless_enabled():
+        text = _keyless_complete(prompt, max_tokens)
+        if text:
+            return text, "free"
+    if not _gemini_key() and not _groq_key():
         return None, "no_key"
     return None, "error"
 
@@ -6890,6 +8314,36 @@ def _assistant_prompt(summary, question):
         "If the data does not answer the question, say so plainly.\n\n"
         "SHOP DATA:\n" + summary + "\n\nUSER QUESTION: " + question
     )
+
+
+@app.route("/api/quick-search")
+def quick_search():
+    """Feeds the Ctrl+K command palette: a few products, orders and customers."""
+    q = request.args.get("q", "").strip()[:60]
+    results = []
+    if len(q) >= 2:
+        db = get_db()
+        like = "%" + q + "%"
+        for r in db.execute(
+            "SELECT p_id, p_name, qty, sprice FROM products"
+            " WHERE p_name LIKE ? OR p_id LIKE ? OR barcode LIKE ? ORDER BY p_name LIMIT 6",
+            (like, like, like),
+        ).fetchall():
+            results.append({
+                "group": "Products", "title": r["p_name"],
+                "sub": "%s \u00b7 %s \u00b7 stock %d" % (r["p_id"], _rs(r["sprice"]), r["qty"]),
+                "href": "/products/edit/" + urllib.parse.quote(r["p_id"]),
+            })
+        for r in db.execute(
+            "SELECT orderno, c_name, p_name FROM customer_orders"
+            " WHERE orderno LIKE ? OR c_name LIKE ? OR p_name LIKE ? ORDER BY order_date DESC, orderno DESC LIMIT 4",
+            (like, like, like),
+        ).fetchall():
+            results.append({
+                "group": "Orders", "title": "%s \u2014 %s" % (r["orderno"], r["c_name"]),
+                "sub": r["p_name"], "href": "/invoice/" + urllib.parse.quote(r["orderno"]),
+            })
+    return jsonify(results=results)
 
 
 @app.route("/api/product/by-code")
@@ -7129,11 +8583,10 @@ def pincode_lookup_route(pincode):
 # endpoints then answer {error: 'no_key'} instead of failing.
 # ---------------------------------------------------------------------------
 AI_NO_KEY_MSG = (
-    "AI key set nahi hai. Free Gemini key Google AI Studio se lein "
-    "(ai.google.dev, no card) aur Render mein GEMINI_API_KEY naam se "
-    "Environment Variable mein daalein — ya Groq ki free key "
-    "(console.groq.com) GROQ_API_KEY mein. Key lagte hi assistant "
-    "kaam karne lagega."
+    "AI abhi available nahi hai. Free Gemini key Google AI Studio se lein "
+    "(ai.google.dev, no card) ya Groq ki free key (console.groq.com) aur use "
+    "Settings page me paste karein (ya GEMINI_API_KEY / GROQ_API_KEY "
+    "Environment Variable me daalein). Key lagte hi AI kaam karne lagega."
 )
 
 
@@ -7142,7 +8595,7 @@ def assistant():
     """AI Assistant chat page. The shop summary is computed fresh on
     every question (in api_ai_chat), never stored. Without a key the
     page shows the setup notice instead of a broken chat."""
-    ai_ready = bool(GEMINI_API_KEY or GROQ_API_KEY)
+    ai_ready = bool(_gemini_key() or _groq_key() or _keyless_enabled())
     notice = (
         '<div class="panel"><h3>AI Assistant — key chahiye</h3><p>%s</p></div>'
         % AI_NO_KEY_MSG
@@ -7188,6 +8641,91 @@ def api_ai_chat():
             return jsonify({"error": "no_key", "needs_key": True, "message": AI_NO_KEY_MSG})
         return jsonify({"error": "ai_error", "message": "AI se jawab nahi mila — thodi der baad dobara koshish karein (free limit bhar gaya ho sakta hai)."})
     return jsonify({"reply": text, "provider": info})
+
+
+_AI_CACHE = {}
+AI_CACHE_SECONDS = 600
+
+
+@app.route("/api/ai/insights", methods=["POST"])
+def api_ai_insights():
+    """Short AI advice from the live shop summary (aggregates only). Cached for
+    10 minutes per topic/language so the free-tier quotas are not burnt."""
+    import time
+    data = request.get_json(silent=True) or {}
+    topic = str(data.get("topic", "daily"))
+    if topic not in ("daily", "reorder"):
+        return jsonify({"error": "unknown topic"}), 400
+    lang = "Hinglish (Hindi in Roman letters)" if session.get("lang") == "hi" else "simple English"
+    key = (topic, lang)
+    hit = _AI_CACHE.get(key)
+    if hit and time.time() - hit[0] < AI_CACHE_SECONDS and not data.get("refresh"):
+        return jsonify({"reply": hit[1], "provider": hit[2], "cached": True})
+    goal = (
+        "Give 3 short, practical tips for the shop owner for today (sales, slow/fast movers, expiring stock)."
+        if topic == "daily" else
+        "Tell the owner which of the low-stock items to reorder first and why, and roughly how many to order. Max 5 bullet points."
+    )
+    prompt = (
+        "You are a smart advisor for a small Indian retail shop. Reply in " + lang + ".\n"
+        "Use ONLY the shop data below; never invent numbers or products. " + goal + "\n"
+        "Format: one tip per line starting with '- ', each under 25 words, no headings.\n\n"
+        "SHOP DATA:\n" + _shop_summary(get_db())
+    )
+    text, info = _ai_complete(prompt, max_tokens=350)
+    if text is None:
+        if info == "no_key":
+            return jsonify({"error": "no_key", "needs_key": True, "message": AI_NO_KEY_MSG})
+        return jsonify({"error": "ai_error", "message": "AI se jawab nahi mila — thodi der baad dobara koshish karein."})
+    _AI_CACHE[key] = (time.time(), text, info)
+    return jsonify({"reply": text, "provider": info})
+
+
+# Free public-holiday API (Nager.Date, no key) -> "stock up before the festival".
+HOLIDAY_URL = "https://date.nager.at/api/v3/PublicHolidays/%d/IN"
+_HOLIDAY_CACHE = {"at": 0.0, "rows": []}
+
+
+def _fetch_holidays(year):
+    try:
+        req = urllib.request.Request(HOLIDAY_URL % year, headers={"User-Agent": "SalesInventoryApp/1.0"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            rows = json.loads(resp.read(300000).decode("utf-8", "replace"))
+        return [r for r in rows if isinstance(r, dict) and r.get("date")]
+    except Exception:
+        return []
+
+
+def _upcoming_holidays(limit=4):
+    import time
+    today = date.today()
+    if time.time() - _HOLIDAY_CACHE["at"] > 12 * 3600 or not _HOLIDAY_CACHE["rows"]:
+        rows = _fetch_holidays(today.year)
+        if today.month >= 11:
+            rows += _fetch_holidays(today.year + 1)
+        if rows:
+            _HOLIDAY_CACHE.update(at=time.time(), rows=rows)
+        elif time.time() - _HOLIDAY_CACHE["at"] > 600:
+            _HOLIDAY_CACHE["at"] = time.time() - 12 * 3600 + 600  # retry in 10 min
+    out, seen = [], set()
+    for r in _HOLIDAY_CACHE["rows"]:
+        try:
+            d = date.fromisoformat(r["date"])
+        except ValueError:
+            continue
+        if (r["date"], r.get("name")) in seen:
+            continue
+        seen.add((r["date"], r.get("name")))
+        if d >= today:
+            out.append({"date": d.isoformat(), "name": r.get("name") or r.get("localName") or "Holiday",
+                        "days": (d - today).days})
+    out.sort(key=lambda x: x["date"])
+    return out[:limit]
+
+
+@app.route("/api/holidays")
+def api_holidays():
+    return jsonify(holidays=_upcoming_holidays())
 
 
 @app.route("/api/ai/describe", methods=["POST"])
@@ -7729,6 +9267,13 @@ def set_user_role(uid):
     return redirect(url_for("users"))
 
 
+def _key_status(name, env_val, db):
+    if env_val:
+        return "set via environment"
+    saved = get_setting(db, name)
+    return ("saved \u2022\u2022\u2022\u2022" + saved[-4:]) if saved else "not set"
+
+
 @app.route("/settings", methods=["GET", "POST"])
 def settings():
     """Shop settings -- name + UPI ID for the invoice payment QR.
@@ -7745,6 +9290,16 @@ def settings():
             return redirect(url_for("settings"))
         set_setting(db, "upi_id", upi_id)
         set_setting(db, "shop_name", shop_name)
+        for field in ("gemini_api_key", "groq_api_key"):
+            val = request.form.get(field, "").strip()
+            if request.form.get("clear_" + field):
+                set_setting(db, field, "")
+            elif val:
+                if len(val) > 200 or any(c.isspace() for c in val):
+                    flash("That API key looks invalid.", "error")
+                    return redirect(url_for("settings"))
+                set_setting(db, field, val)
+        set_setting(db, "ai_keyless", "on" if request.form.get("ai_keyless") else "off")
         db.commit()
         log_activity(db, "settings", "Updated shop settings (UPI ID %s)" % ("set" if upi_id else "cleared"))
         db.commit()
@@ -7762,10 +9317,19 @@ def settings():
     <div class="field"><label>Shop Name</label><input name="shop_name" value="__SHOP__" placeholder="Sales & Inventory"></div>
     <div class="field"><label>UPI ID</label><input name="upi_id" value="__UPI__" placeholder="e.g. myshop@okhdfcbank"></div>
   </div><p class="hint">The UPI ID is shown on every invoice as a scannable QR code with the invoice total. Leave it blank to hide the QR.</p>
+  <h3 style="margin-top:22px">Free AI &amp; API keys</h3>
+  <p class="hint" style="padding-left:0">Optional. Paste a free key to power the AI Assistant, AI Insights and product descriptions. Keys are stored only in this shop's database and are never shown again.</p>
+  <div class="form-grid">
+    <div class="field"><label>Gemini API key <span class="muted">(__GEM_STATUS__)</span></label><input type="password" name="gemini_api_key" autocomplete="off" placeholder="Paste to set or replace &mdash; free at ai.google.dev"><label><input type="checkbox" name="clear_gemini_api_key"> Remove saved key</label></div>
+    <div class="field"><label>Groq API key <span class="muted">(__GROQ_STATUS__)</span></label><input type="password" name="groq_api_key" autocomplete="off" placeholder="Paste to set or replace &mdash; free at console.groq.com"><label><input type="checkbox" name="clear_groq_api_key"> Remove saved key</label></div>
+  </div>
+  <label style="margin-top:6px"><input type="checkbox" name="ai_keyless" __KEYLESS__> Use the free keyless AI when no key works (questions about your shop totals are sent to a public free AI service; turn off to keep everything private)</label>
   __ADMIN_NOTE__
   <button type="submit">Save Settings</button></form>
 </div>
-""" .replace("__STATUS__", status).replace("__SHOP__", _esc(shop_name)).replace("__UPI__", _esc(upi_id)) \
+""" .replace("__STATUS__", status).replace("__GEM_STATUS__", _key_status("gemini_api_key", GEMINI_API_KEY, db)) \
+        .replace("__GROQ_STATUS__", _key_status("groq_api_key", GROQ_API_KEY, db)) \
+        .replace("__KEYLESS__", "checked" if (AI_KEYLESS_ENV and get_setting(db, "ai_keyless") != "off") else "").replace("__SHOP__", _esc(shop_name)).replace("__UPI__", _esc(upi_id)) \
         .replace("__ADMIN_NOTE__", "" if is_admin() else '<p class="hint">Only an admin can change settings.</p>')
     return page("Settings", body, active="settings")
 
@@ -8022,7 +9586,7 @@ MANIFEST = {
     "start_url": "/",
     "display": "standalone",
     "background_color": "#0f2440",
-    "theme_color": "#16365c",
+    "theme_color": "#312e81",
     "icons": [
         {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
         {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
@@ -8030,15 +9594,14 @@ MANIFEST = {
 }
 
 SW_JS = """
-var CACHE = 'sales-inventory-v1';
+var CACHE = 'sales-inventory-v2';
 var ASSETS = [
   '/',
-  'https://cdn.jsdelivr.net/npm/@tabler/core@1.3.2/dist/css/tabler.min.css',
   'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js',
   'https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',
   'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
-  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap',
+  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap',
   '/icon-192.png', '/icon-512.png', '/manifest.json'
 ];
 self.addEventListener('install', function (e) {

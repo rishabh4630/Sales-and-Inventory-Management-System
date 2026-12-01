@@ -201,3 +201,17 @@ check it before saving. The raw OCR text is shown under the button
 
 - Employee joining date / basic salary in the seed are demo placeholders
   (the static demo has no values for them).
+
+## Premium UI pass (Dec 2026)
+
+- New midnight/indigo theme, glass topbar, toasts instead of banners, working dark-mode button, user chip in the topbar.
+- Mobile: off-canvas drawer menu; desktop: collapsible sidebar. Fixed horizontal overflow on narrow screens.
+- `Ctrl/Cmd+K` (or `/`) command palette: jump to any page, run actions, live search of products and orders (`/api/quick-search`).
+- Products: server-side pagination (25/page), stock-level chips, sorting, `Export CSV` (`/products/export.csv`).
+- Dashboard: stock-alert list capped at 8 with "view all"; low-stock caption no longer double-counts out-of-stock items.
+- Removed the unused Tabler CSS and duplicate sidebar entries. Tests: `tests/test_premium.py`; route count is now 63.
+- **Reorder List** (`/reorder`): low-stock items grouped by supplier, suggested quantity (restock to 30), one-click Restock (records a purchase), CSV export and print.
+- Dashboard greeting (good morning/afternoon/evening + date).
+- Dashboard hero banner, gold 'New Bill' button in the topbar, sidebar user card, refined forms/tables/headings (premium pass 2).
+- **Free AI & APIs:** paste a free Gemini/Groq key in *Settings* (no env var needed); keyless free AI fallback (Pollinations, can be turned off); dashboard **AI Insights**, Reorder-page **AI restock advice** (`/api/ai/insights`, cached 10 min); **Upcoming holidays** from the free Nager.Date API (`/api/holidays`). Existing free APIs: OpenFoodFacts, India Post pincode, UPI QR, WhatsApp share.
+- **Scan & Add** (`/products/scan-add`): scan -> name/pack size (India catalogue + OpenFoodFacts), expiry (GS1), category (keywords, then AI) and an AI price estimate fill in automatically; auto-saves after 4 s unless you edit; re-scan of a known product adds stock; works with a USB/Bluetooth barcode gun.

@@ -86,10 +86,13 @@ def admin_client():
 
 class AiHelperTests(unittest.TestCase):
     def setUp(self):
+        self._keyless = appmod.AI_KEYLESS_ENV
+        appmod.AI_KEYLESS_ENV = False
         self._gemini = appmod.GEMINI_API_KEY
         self._groq = appmod.GROQ_API_KEY
 
     def tearDown(self):
+        appmod.AI_KEYLESS_ENV = self._keyless
         appmod.GEMINI_API_KEY = self._gemini
         appmod.GROQ_API_KEY = self._groq
 
@@ -178,11 +181,14 @@ class AiHelperTests(unittest.TestCase):
 
 class AiEndpointTests(unittest.TestCase):
     def setUp(self):
+        self._keyless = appmod.AI_KEYLESS_ENV
+        appmod.AI_KEYLESS_ENV = False
         self._gemini = appmod.GEMINI_API_KEY
         self._groq = appmod.GROQ_API_KEY
         self.c = admin_client()
 
     def tearDown(self):
+        appmod.AI_KEYLESS_ENV = self._keyless
         appmod.GEMINI_API_KEY = self._gemini
         appmod.GROQ_API_KEY = self._groq
 
