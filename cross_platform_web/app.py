@@ -10171,7 +10171,7 @@ def customers():
         em_row = db.execute("SELECT email FROM customers WHERE UPPER(name)=UPPER(?)", (c_name,)).fetchone()
         ledger.append({"name": c_name, "orders": orders, "total": total, "paid": paid, "pays": pays,
                        "email": (em_row["email"] if em_row else "") or ""})
-    sections = ""
+    panels = []
     for led in ledger:
         o_rows = "".join(
             "<tr><td>%s</td><td>%s</td><td class='num'>%d</td><td class='num'>%s</td><td>%s</td><td>%s</td></tr>"
@@ -10188,7 +10188,7 @@ def customers():
                _esc(p["orderno"] or "-"), _esc(p["note"] or "-"))
             for p in led["pays"]
         )
-        sections += """
+        panels.append("""
 <div class="panel"><h3>__NAME__</h3>
 <p class="hint">__N__ order(s) &middot; Total __TOTAL__ &middot; Paid __PAID__ &middot; Balance due __DUE__ &middot; Email __EMAIL__</p>
 <form method="post" action="/customers" style="margin-bottom:10px"><input type="hidden" name="form_kind" value="set_email"><input type="hidden" name="c_name" value="__NAME__"><input type="email" name="email" value="__EMAIL__" placeholder="Add email" style="width:240px"> <button type="submit" class="btn-small">Save Email</button></form>
@@ -10199,7 +10199,17 @@ __PAYS__
             .replace("__TOTAL__", _rs(led["total"])).replace("__PAID__", _rs(led["paid"])) \
             .replace("__DUE__", _rs(led["total"] - led["paid"])).replace("__ORDERS__", o_rows) \
             .replace("__EMAIL__", _esc(led["email"])) \
-            .replace("__PAYS__", ("<table><tr><th>Date</th><th>Method</th><th class='num'>Amount</th><th>Order</th><th>Note</th></tr>" + p_rows + "</table>") if p_rows else "<p class='muted'>No payments recorded yet.</p>")
+            .replace("__PAYS__", ("<table><tr><th>Date</th><th>Method</th><th class='num'>Amount</th><th>Order</th><th>Note</th></tr>" + p_rows + "</table>") if p_rows else "<p class='muted'>No payments recorded yet.</p>"))
+    # Ledger paging (display-only): first 5 panels render as-is; the rest
+    # hide behind the same Show more / Show less toggle the Returns page
+    # uses, so the Hindi translation applies unchanged. 5 or fewer
+    # customers render exactly as before -- no button, no hidden container.
+    if len(panels) > 5:
+        sections = "".join(panels[:5]) + """
+<button type="button" class="btn-small btn-ghost" data-more="Show more" data-less="Show less" onclick="var m=document.getElementById('custMore');m.hidden=!m.hidden;this.textContent=m.hidden?this.dataset.more:this.dataset.less;">Show more</button>
+<div id="custMore" hidden>""" + "".join(panels[5:]) + "</div>"
+    else:
+        sections = "".join(panels)
     body = """
 <h2>Customer Management</h2>
 <p class="hint">Customer ledger — every customer's orders, totals, paid amount and balance due, plus payment history.</p>
