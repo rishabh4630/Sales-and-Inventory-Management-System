@@ -8167,7 +8167,11 @@ def invoice_email(orderno):
 # NOTE: SMTP on Render free tier is unproven -- the Settings test-email
 # button is how the owner finds out whether it connects at all.
 # ---------------------------------------------------------------------------
-SMTP_TIMEOUT = 30
+SMTP_TIMEOUT = 10  # Must stay well under gunicorn's 30s worker timeout
+# (render.yaml startCommand has no --timeout, so the default 30s
+# applies): a blocked SMTP connect used to hang the full 30s and the
+# worker was killed -> "Internal Server Error" on Email invoice.
+# At 10s the send fails fast with a clear message instead.
 EMAIL_BROADCAST_CAP = 100
 
 
@@ -8303,9 +8307,9 @@ def _smtp_send_many(db, messages):
             except Exception:
                 pass
     except smtplib.SMTPException as e:
-        return [(False, "SMTP error: %s" % str(e)[:300])] * len(messages)
+        return [(False, "SMTP error from %s:%d: %s" % (host, port, str(e)[:300]))] * len(messages)
     except Exception as e:
-        return [(False, "Could not reach the mail server: %s" % str(e)[:200])] * len(messages)
+        return [(False, "Could not reach the mail server %s:%d: %s" % (host, port, str(e)[:200]))] * len(messages)
 
 
 def _smtp_send(db, msg):
