@@ -7448,8 +7448,8 @@ def billing():
         email_by_name[(r["name"] or "").strip().lower()] = em
     email_json = json.dumps({"by_phone": email_by_phone, "by_name": email_by_name}).replace("<", "\\u003c")
     upi_json = json.dumps({
-        "upi_id": get_setting(db, "upi_id") or "",
-        "shop_name": get_setting(db, "shop_name", "Sales & Inventory") or "Sales & Inventory",
+        "upi_id": _upi_id(db),
+        "shop_name": _shop_name(db),
     }).replace("<", "\\u003c")
     body = """
 <h2>Billing</h2>
@@ -8111,7 +8111,7 @@ def invoice_view(orderno):
         flash("That bill is not yours.", "error")
         return redirect(url_for("home"))
     return page("Invoice " + data["inv_no"],
-                _invoice_html(data, get_setting(db, "upi_id"), get_setting(db, "shop_name", "Sales & Inventory"))
+                _invoice_html(data, _upi_id(db), _shop_name(db))
                 + _invoice_email_form(db, data),
                 active="invoices")
 
@@ -8176,12 +8176,12 @@ def _send_invoice_email(db, orderno, to_email):
         return False, "Order not found."
     o = data["order"]
     m = data["math"]
-    shop_name = get_setting(db, "shop_name", "Sales & Inventory")
+    shop_name = _shop_name(db)
     pdf = _invoice_pdf_bytes(db, data)
     if pdf is None:
         return False, "pdf"
     subject = "Invoice %s — %s" % (data["inv_no"], shop_name)
-    upi = get_setting(db, "upi_id")
+    upi = _upi_id(db)
     html = (
         "<p>Namaste %s,</p>"
         "<p>Your invoice <b>%s</b> for order <b>%s</b> (%s) is attached.</p>"
@@ -8273,20 +8273,81 @@ def _valid_email(addr):
     return bool(addr) and "@" in addr and " " not in addr and len(addr) >= 3
 
 
+# Env-backed shop settings -- survive Render deploys. The SQLite DB
+# lives inside the container and is wiped on every deploy (no
+# persistent disk), so values the owner must not re-enter live in
+# Render env vars instead. Precedence: a non-empty env var wins over
+# the DB setting; an absent/empty env var falls back to the DB value.
+# Read lazily (at call time, not import) so tests can patch os.environ.
+ENV_SETTINGS = {
+    "brevo_api_key": "BREVO_API_KEY",
+    "smtp_host": "SMTP_HOST",
+    "smtp_port": "SMTP_PORT",
+    "smtp_user": "SMTP_USER",
+    "smtp_password": "SMTP_PASSWORD",
+    "smtp_security": "SMTP_SECURITY",
+    "smtp_sender": "SMTP_SENDER",
+    "smtp_sender_name": "SMTP_SENDER_NAME",
+    "upi_id": "UPI_ID",
+    "shop_name": "SHOP_NAME",
+}
+
+
+def _env_value(env_name):
+    """A Render env var, stripped; "" when absent or empty."""
+    return os.environ.get(env_name, "").strip()
+
+
+def _env_set(key):
+    """True when the env var backing this DB setting is set (non-empty)."""
+    env_name = ENV_SETTINGS.get(key)
+    return bool(env_name and _env_value(env_name))
+
+
+def _env_note(key):
+    """'(set via environment)' label fragment for a Settings field."""
+    return '<span class="muted">(set via environment)</span>' if _env_set(key) else ""
+
+
+def _env_attrs(key):
+    """'disabled' for a Settings input whose value comes from env."""
+    return "disabled" if _env_set(key) else ""
+
+
+def _setting(db, key, default=""):
+    """Env-backed setting: env var wins, DB setting is the fallback."""
+    env_name = ENV_SETTINGS.get(key)
+    if env_name:
+        val = _env_value(env_name)
+        if val:
+            return val
+    return get_setting(db, key, default)
+
+
+def _shop_name(db):
+    """Effective shop name (env SHOP_NAME wins over the DB setting)."""
+    return _setting(db, "shop_name", "Sales & Inventory") or "Sales & Inventory"
+
+
+def _upi_id(db):
+    """Effective UPI ID (env UPI_ID wins over the DB setting)."""
+    return _setting(db, "upi_id")
+
+
 def _smtp_config(db):
     """(host, port, user, password, security, sender, sender_name)."""
-    host = get_setting(db, "smtp_host", "smtp.gmail.com")
+    host = _setting(db, "smtp_host", "smtp.gmail.com")
     try:
-        port = int(get_setting(db, "smtp_port", "587") or 587)
+        port = int(_setting(db, "smtp_port", "587") or 587)
     except ValueError:
         port = 587
-    user = get_setting(db, "smtp_user")
-    password = get_setting(db, "smtp_password")
-    security = get_setting(db, "smtp_security", "starttls")
+    user = _setting(db, "smtp_user")
+    password = _setting(db, "smtp_password")
+    security = _setting(db, "smtp_security", "starttls")
     if security not in ("starttls", "ssl"):
         security = "starttls"
-    sender = get_setting(db, "smtp_sender")
-    name = get_setting(db, "smtp_sender_name") or get_setting(db, "shop_name", "Sales & Inventory")
+    sender = _setting(db, "smtp_sender")
+    name = _setting(db, "smtp_sender_name") or _shop_name(db)
     return host, port, user, password, security, sender, name
 
 
@@ -8298,10 +8359,12 @@ def _smtp_configured(db):
 def _brevo_config(db):
     """(api_key, sender, sender_name) for Brevo. The sender is the
     Gmail the owner verified in Brevo: the SMTP sender field when set,
-    else the SMTP user. Brevo needs no SMTP host/port/password."""
-    key = get_setting(db, "brevo_api_key")
-    sender = get_setting(db, "smtp_sender") or get_setting(db, "smtp_user")
-    name = get_setting(db, "smtp_sender_name") or get_setting(db, "shop_name", "Sales & Inventory")
+    else the SMTP user. Brevo needs no SMTP host/port/password.
+    Sender resolution: SMTP_SENDER env, else smtp_sender DB, else
+    SMTP_USER env, else smtp_user DB."""
+    key = _setting(db, "brevo_api_key")
+    sender = _setting(db, "smtp_sender") or _setting(db, "smtp_user")
+    name = _setting(db, "smtp_sender_name") or _shop_name(db)
     return key, sender, name
 
 
@@ -8361,7 +8424,7 @@ def _invoice_pdf_bytes(db, data):
     # Note: WeasyPrint runs no JavaScript, so the UPI QR image itself does
     # not render in the PDF -- the PDF carries the UPI ID, amount and the
     # full upi:// link as text instead. The scannable QR is on the web invoice.
-    return HTML(string=_invoice_html(data, get_setting(db, "upi_id"), get_setting(db, "shop_name", "Sales & Inventory"))).write_pdf()
+    return HTML(string=_invoice_html(data, _upi_id(db), _shop_name(db))).write_pdf()
 
 
 def _build_email(*, sender, sender_name, to_email, to_name, subject, html, text=None, attachment=None):
@@ -10247,7 +10310,7 @@ def send_offers():
         if not _email_configured(db):
             flash("Email is not set up yet — add the Brevo API key or the SMTP details in Settings first.", "error")
             return redirect(url_for("send_offers"))
-        shop_name = get_setting(db, "shop_name", "Sales & Inventory")
+        shop_name = _shop_name(db)
         bodies = []
         for name, email in recipients:
             greet = name or "Customer"
@@ -10506,11 +10569,17 @@ def settings():
             return redirect(url_for("settings"))
         upi_id = request.form.get("upi_id", "").strip()
         shop_name = request.form.get("shop_name", "").strip() or "Sales & Inventory"
-        if upi_id and ("@" not in upi_id or " " in upi_id):
-            flash("UPI ID looks invalid — it should look like name@bank.", "error")
-            return redirect(url_for("settings"))
-        set_setting(db, "upi_id", upi_id)
-        set_setting(db, "shop_name", shop_name)
+        # Env-backed values are never clobbered by a form save: when the
+        # env var is set it wins, and the DB value stays as the fallback
+        # (the fields are also disabled in the form when env-set, so a
+        # normal save submits nothing for them).
+        if not _env_set("upi_id"):
+            if upi_id and ("@" not in upi_id or " " in upi_id):
+                flash("UPI ID looks invalid — it should look like name@bank.", "error")
+                return redirect(url_for("settings"))
+            set_setting(db, "upi_id", upi_id)
+        if not _env_set("shop_name"):
+            set_setting(db, "shop_name", shop_name)
         for field in ("gemini_api_key", "groq_api_key"):
             val = request.form.get(field, "").strip()
             if request.form.get("clear_" + field):
@@ -10527,22 +10596,30 @@ def settings():
         smtp_sender = request.form.get("smtp_sender", "").strip()
         smtp_sender_name = request.form.get("smtp_sender_name", "").strip()
         smtp_security = request.form.get("smtp_security", "starttls").strip()
-        if smtp_port and not smtp_port.isdigit():
+        if not _env_set("smtp_port") and smtp_port and not smtp_port.isdigit():
             flash("SMTP port must be a number.", "error")
             return redirect(url_for("settings"))
-        if smtp_sender and not _valid_email(smtp_sender):
+        if not _env_set("smtp_sender") and smtp_sender and not _valid_email(smtp_sender):
             flash("Sender email looks invalid.", "error")
             return redirect(url_for("settings"))
         if smtp_security not in ("starttls", "ssl"):
             smtp_security = "starttls"
-        set_setting(db, "smtp_host", smtp_host or "smtp.gmail.com")
-        set_setting(db, "smtp_port", smtp_port or "587")
-        set_setting(db, "smtp_user", smtp_user)
-        set_setting(db, "smtp_sender", smtp_sender)
-        set_setting(db, "smtp_sender_name", smtp_sender_name)
-        set_setting(db, "smtp_security", smtp_security)
+        if not _env_set("smtp_host"):
+            set_setting(db, "smtp_host", smtp_host or "smtp.gmail.com")
+        if not _env_set("smtp_port"):
+            set_setting(db, "smtp_port", smtp_port or "587")
+        if not _env_set("smtp_user"):
+            set_setting(db, "smtp_user", smtp_user)
+        if not _env_set("smtp_sender"):
+            set_setting(db, "smtp_sender", smtp_sender)
+        if not _env_set("smtp_sender_name"):
+            set_setting(db, "smtp_sender_name", smtp_sender_name)
+        if not _env_set("smtp_security"):
+            set_setting(db, "smtp_security", smtp_security)
         smtp_pw = request.form.get("smtp_password", "").strip()
-        if request.form.get("clear_smtp_password"):
+        if _env_set("smtp_password"):
+            pass  # env wins; DB fallback untouched (incl. clear checkbox)
+        elif request.form.get("clear_smtp_password"):
             set_setting(db, "smtp_password", "")
         elif smtp_pw:
             if len(smtp_pw) > 200 or any(c.isspace() for c in smtp_pw):
@@ -10550,7 +10627,9 @@ def settings():
                 return redirect(url_for("settings"))
             set_setting(db, "smtp_password", smtp_pw)
         brevo_key = request.form.get("brevo_api_key", "").strip()
-        if request.form.get("clear_brevo_api_key"):
+        if _env_set("brevo_api_key"):
+            pass  # env wins; DB fallback untouched (incl. clear checkbox)
+        elif request.form.get("clear_brevo_api_key"):
             set_setting(db, "brevo_api_key", "")
         elif brevo_key:
             if len(brevo_key) > 200 or any(c.isspace() for c in brevo_key):
@@ -10558,22 +10637,24 @@ def settings():
                 return redirect(url_for("settings"))
             set_setting(db, "brevo_api_key", brevo_key)
         db.commit()
-        log_activity(db, "settings", "Updated shop settings (UPI ID %s)" % ("set" if upi_id else "cleared"))
+        log_activity(db, "settings", "Updated shop settings (UPI ID %s)" % ("set" if _upi_id(db) else "cleared"))
         db.commit()
         flash("Settings saved.")
         return redirect(url_for("settings"))
-    upi_id = get_setting(db, "upi_id")
-    shop_name = get_setting(db, "shop_name", "Sales & Inventory")
+    upi_id = _upi_id(db)
+    shop_name = _shop_name(db)
     status = ("Payment QR is ON — invoices show a scannable UPI QR for %s." % _esc(upi_id)) if upi_id \
         else "No UPI ID saved yet — invoices show a hint instead of a payment QR."
+    if _env_set("upi_id"):
+        status += " (UPI ID set via environment)"
     body = """
 <h2>Settings</h2>
 <p class="hint">Shop details used across the app — the name on invoices and the UPI ID for payment QR codes.</p>
 <div class="panel"><dl class="kv"><dt>UPI QR status</dt><dd>__STATUS__</dd></dl>
   <form method="post" action="/settings"><div class="form-grid">
-    <div class="field"><label>Shop Name</label><input name="shop_name" value="__SHOP__" placeholder="Sales & Inventory"></div>
-    <div class="field"><label>UPI ID</label><input name="upi_id" value="__UPI__" placeholder="e.g. myshop@okhdfcbank"></div>
-  </div><p class="hint">The UPI ID is shown on every invoice as a scannable QR code with the invoice total. Leave it blank to hide the QR.</p>
+    <div class="field"><label>Shop Name __SHOP_ENV__</label><input name="shop_name" value="__SHOP__" placeholder="Sales & Inventory" __SHOP_ATTRS__></div>
+    <div class="field"><label>UPI ID __UPI_ENV__</label><input name="upi_id" value="__UPI__" placeholder="e.g. myshop@okhdfcbank" __UPI_ATTRS__></div>
+  </div><p class="hint">The UPI ID is shown on every invoice as a scannable QR code with the invoice total. Leave it blank to hide the QR. Values set as Render environment variables (UPI_ID, SHOP_NAME) survive deploys and are shown here read-only.</p>
   <h3 style="margin-top:22px">Free AI &amp; API keys</h3>
   <p class="hint" style="padding-left:0">Optional. Paste a free key to power the AI Assistant, AI Insights and product descriptions. Keys are stored only in this shop's database and are never shown again.</p>
   <div class="form-grid">
@@ -10582,16 +10663,16 @@ def settings():
   </div>
   <label style="margin-top:6px"><input type="checkbox" name="ai_keyless" __KEYLESS__> Use the free keyless AI when no key works (questions about your shop totals are sent to a public free AI service; turn off to keep everything private)</label>
   <h3 style="margin-top:22px">Email</h3>
-  <p class="hint" style="padding-left:0">Invoices and offer mails go out through Brevo when its API key is set below (recommended — this server blocks SMTP, so Brevo is how mail actually goes out). The sender is the Gmail you verified in Brevo, taken from the SMTP sender / user fields below. Keys are stored only in this shop's database and never shown again. The SMTP details are kept as a fallback for servers where SMTP works.</p>
+  <p class="hint" style="padding-left:0">Invoices and offer mails go out through Brevo when its API key is set below (recommended — this server blocks SMTP, so Brevo is how mail actually goes out). The sender is the Gmail you verified in Brevo, taken from the SMTP sender / user fields below. Keys are stored only in this shop's database and never shown again. The SMTP details are kept as a fallback for servers where SMTP works. Values set as Render environment variables (BREVO_API_KEY, SMTP_*) survive deploys and are shown here read-only.</p>
   <div class="form-grid">
     <div class="field"><label>Brevo API key <span class="muted">(__BREVO_STATUS__)</span></label><input type="password" name="brevo_api_key" autocomplete="off" placeholder="Paste to set or replace &mdash; free at brevo.com"><label><input type="checkbox" name="clear_brevo_api_key"> Remove saved key</label></div>
-    <div class="field"><label>SMTP host</label><input name="smtp_host" value="__SMTP_HOST__" placeholder="smtp.gmail.com"></div>
-    <div class="field"><label>SMTP port</label><input name="smtp_port" value="__SMTP_PORT__" placeholder="587" inputmode="numeric"></div>
-    <div class="field"><label>SMTP user</label><input name="smtp_user" value="__SMTP_USER__" placeholder="you@gmail.com" autocomplete="off"></div>
+    <div class="field"><label>SMTP host __SMTP_HOST_ENV__</label><input name="smtp_host" value="__SMTP_HOST__" placeholder="smtp.gmail.com" __SMTP_HOST_ATTRS__></div>
+    <div class="field"><label>SMTP port __SMTP_PORT_ENV__</label><input name="smtp_port" value="__SMTP_PORT__" placeholder="587" inputmode="numeric" __SMTP_PORT_ATTRS__></div>
+    <div class="field"><label>SMTP user __SMTP_USER_ENV__</label><input name="smtp_user" value="__SMTP_USER__" placeholder="you@gmail.com" autocomplete="off" __SMTP_USER_ATTRS__></div>
     <div class="field"><label>SMTP password <span class="muted">(__SMTP_PW_STATUS__)</span></label><input type="password" name="smtp_password" autocomplete="off" placeholder="Paste to set or replace"><label><input type="checkbox" name="clear_smtp_password"> Remove saved password</label></div>
-    <div class="field"><label>Security</label><select name="smtp_security"><option value="starttls" __SEC_TLS__>STARTTLS (port 587)</option><option value="ssl" __SEC_SSL__>SSL (port 465)</option></select></div>
-    <div class="field"><label>Sender email</label><input name="smtp_sender" value="__SMTP_SENDER__" placeholder="you@gmail.com"></div>
-    <div class="field"><label>Sender name</label><input name="smtp_sender_name" value="__SMTP_SENDER_NAME__" placeholder="Shop name"></div>
+    <div class="field"><label>Security __SEC_ENV__</label><select name="smtp_security" __SEC_ATTRS__><option value="starttls" __SEC_TLS__>STARTTLS (port 587)</option><option value="ssl" __SEC_SSL__>SSL (port 465)</option></select></div>
+    <div class="field"><label>Sender email __SMTP_SENDER_ENV__</label><input name="smtp_sender" value="__SMTP_SENDER__" placeholder="you@gmail.com" __SMTP_SENDER_ATTRS__></div>
+    <div class="field"><label>Sender name __SMTP_SENDER_NAME_ENV__</label><input name="smtp_sender_name" value="__SMTP_SENDER_NAME__" placeholder="Shop name" __SMTP_SENDER_NAME_ATTRS__></div>
   </div>
   __ADMIN_NOTE__
   <button type="submit">Save Settings</button></form>
@@ -10605,11 +10686,19 @@ def settings():
 """ .replace("__STATUS__", status).replace("__GEM_STATUS__", _key_status("gemini_api_key", GEMINI_API_KEY, db)) \
         .replace("__GROQ_STATUS__", _key_status("groq_api_key", GROQ_API_KEY, db)) \
         .replace("__KEYLESS__", "checked" if (AI_KEYLESS_ENV and get_setting(db, "ai_keyless") != "off") else "").replace("__SHOP__", _esc(shop_name)).replace("__UPI__", _esc(upi_id)) \
-        .replace("__SMTP_HOST__", _esc(get_setting(db, "smtp_host", "smtp.gmail.com"))).replace("__SMTP_PORT__", _esc(get_setting(db, "smtp_port", "587"))) \
-        .replace("__BREVO_STATUS__", _key_status("brevo_api_key", "", db)) \
-        .replace("__SMTP_USER__", _esc(get_setting(db, "smtp_user"))).replace("__SMTP_PW_STATUS__", _key_status("smtp_password", "", db)) \
-        .replace("__SEC_TLS__", "selected" if get_setting(db, "smtp_security", "starttls") != "ssl" else "").replace("__SEC_SSL__", "selected" if get_setting(db, "smtp_security", "starttls") == "ssl" else "") \
-        .replace("__SMTP_SENDER__", _esc(get_setting(db, "smtp_sender"))).replace("__SMTP_SENDER_NAME__", _esc(get_setting(db, "smtp_sender_name"))) \
+        .replace("__SHOP_ENV__", _env_note("shop_name")).replace("__SHOP_ATTRS__", _env_attrs("shop_name")) \
+        .replace("__UPI_ENV__", _env_note("upi_id")).replace("__UPI_ATTRS__", _env_attrs("upi_id")) \
+        .replace("__SMTP_HOST__", _esc(_setting(db, "smtp_host", "smtp.gmail.com"))).replace("__SMTP_PORT__", _esc(_setting(db, "smtp_port", "587"))) \
+        .replace("__SMTP_HOST_ENV__", _env_note("smtp_host")).replace("__SMTP_HOST_ATTRS__", _env_attrs("smtp_host")) \
+        .replace("__SMTP_PORT_ENV__", _env_note("smtp_port")).replace("__SMTP_PORT_ATTRS__", _env_attrs("smtp_port")) \
+        .replace("__BREVO_STATUS__", _key_status("brevo_api_key", _env_value("BREVO_API_KEY"), db)) \
+        .replace("__SMTP_USER__", _esc(_setting(db, "smtp_user"))).replace("__SMTP_PW_STATUS__", _key_status("smtp_password", _env_value("SMTP_PASSWORD"), db)) \
+        .replace("__SMTP_USER_ENV__", _env_note("smtp_user")).replace("__SMTP_USER_ATTRS__", _env_attrs("smtp_user")) \
+        .replace("__SEC_TLS__", "selected" if _setting(db, "smtp_security", "starttls") != "ssl" else "").replace("__SEC_SSL__", "selected" if _setting(db, "smtp_security", "starttls") == "ssl" else "") \
+        .replace("__SEC_ENV__", _env_note("smtp_security")).replace("__SEC_ATTRS__", _env_attrs("smtp_security")) \
+        .replace("__SMTP_SENDER__", _esc(_setting(db, "smtp_sender"))).replace("__SMTP_SENDER_NAME__", _esc(_setting(db, "smtp_sender_name"))) \
+        .replace("__SMTP_SENDER_ENV__", _env_note("smtp_sender")).replace("__SMTP_SENDER_ATTRS__", _env_attrs("smtp_sender")) \
+        .replace("__SMTP_SENDER_NAME_ENV__", _env_note("smtp_sender_name")).replace("__SMTP_SENDER_NAME_ATTRS__", _env_attrs("smtp_sender_name")) \
         .replace("__ADMIN_NOTE__", "" if is_admin() else '<p class="hint">Only an admin can change settings.</p>')
     return page("Settings", body, active="settings")
 
@@ -10625,7 +10714,7 @@ def settings_test_email():
     if not _email_configured(db):
         flash("Email is not set up yet — fill in the Brevo API key or the SMTP details above first.", "error")
         return redirect(url_for("settings"))
-    shop_name = get_setting(db, "shop_name", "Sales & Inventory")
+    shop_name = _shop_name(db)
     ok, detail = _send_email(db, to_email=to_email, to_name="", subject="Test email — %s" % shop_name,
                              html="<p>This is a test email from %s. If you can read this, email works.</p>" % _esc(shop_name),
                              text="This is a test email from %s. If you can read this, email works." % shop_name)

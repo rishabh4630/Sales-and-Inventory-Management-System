@@ -73,13 +73,9 @@ class PremiumTests(unittest.TestCase):
         self.assertNotIn("tabler", b)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ReorderTests(unittest.TestCase):
     def setUp(self):
-        self.c = appmod.app.test_client()
+        self.c = _admin_client()
 
     def test_reorder_page_and_csv(self):
         b = self.c.get("/reorder").get_data(as_text=True)
@@ -98,3 +94,7 @@ class ReorderTests(unittest.TestCase):
         self.assertEqual(db.execute("SELECT qty FROM products WHERE p_id=?", (pid,)).fetchone()[0], qty + 25)
         r = self.c.post("/purchase", data={"p_id": pid, "s_name": sup, "qty": "1", "next": "//evil.com"})
         self.assertTrue(r.headers["Location"].endswith("/purchase"))
+
+
+if __name__ == "__main__":
+    unittest.main()
