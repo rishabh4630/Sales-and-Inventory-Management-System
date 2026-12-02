@@ -33,6 +33,7 @@ Run:
 Then open http://127.0.0.1:5000 in any browser.
 """
 
+import base64
 import csv
 import html
 import io
@@ -2187,12 +2188,12 @@ _BODY_HI = {
     "<h2>Send Offers</h2>": "<h2>ऑफर भेजें</h2>",
     "<h3>Email Invoice</h3>": "<h3>बिल ईमेल करें</h3>",
     "<h3>Send a Test Email</h3>": "<h3>टेस्ट ईमेल भेजें</h3>",
-    "<h3>Email (SMTP)</h3>": "<h3>ईमेल (SMTP)</h3>",
+    "<h3>Email</h3>": "<h3>ईमेल</h3>",
     ">Email Invoice</button>": ">बिल ईमेल करें</button>",
     ">Send Test Email</button>": ">टेस्ट ईमेल भेजें</button>",
     ">Send Offers</a>": ">ऑफर भेजें</a>",
     ">Email Log</a>": ">ईमेल लॉग</a>",
-    "Set up email in Settings first — add the SMTP details, then invoices can be emailed from here.": "पहले Settings में ईमेल सेट करें — SMTP जानकारी भरें, फिर बिल ईमेल किए जा सकेंगे।",
+    "Set up email in Settings first — add the Brevo API key or the SMTP details, then invoices can be emailed from here.": "पहले Settings में ईमेल सेट करें — Brevo API key या SMTP जानकारी भरें, फिर बिल ईमेल किए जा सकेंगे।",
     "<label>Reason</label>": "<label>कारण</label>",
     "<th>Reason</th>": "<th>कारण</th>",
     ">Damaged product<": ">क्षतिग्रस्त उत्पाद<",
@@ -8073,9 +8074,9 @@ def _invoice_email_form(db, data):
     locked To (their own stored address); staff/admin get an editable
     one prefilled with the customer's saved email."""
     o = data["order"]
-    if not _smtp_configured(db):
+    if not _email_configured(db):
         return ('<div class="panel"><h3>Email Invoice</h3>'
-                '<p class="hint">Set up email in Settings first — add the SMTP details, then invoices can be emailed from here.</p></div>')
+                '<p class="hint">Set up email in Settings first — add the Brevo API key or the SMTP details, then invoices can be emailed from here.</p></div>')
     saved = _customer_email_by_phone(db, o["phone_no"])
     if current_role() == "customer":
         if not saved:
@@ -8107,8 +8108,8 @@ def invoice_email(orderno):
     o = data["order"]
     m = data["math"]
     shop_name = get_setting(db, "shop_name", "Sales & Inventory")
-    if not _smtp_configured(db):
-        flash("Email is not set up yet — ask the admin to add the SMTP details in Settings first.", "error")
+    if not _email_configured(db):
+        flash("Email is not set up yet — ask the admin to add the Brevo API key or the SMTP details in Settings first.", "error")
         return redirect(url_for("invoice_view", orderno=orderno))
     saved = _customer_email_by_phone(db, o["phone_no"])
     if current_role() == "customer":
@@ -8161,12 +8162,17 @@ def invoice_email(orderno):
 
 
 # ---------------------------------------------------------------------------
-# Email via SMTP (Dec 2026) -- invoice PDFs + offer broadcasts.
-# Stdlib smtplib + EmailMessage only, no new dependency. Credentials live
-# in Settings (never in code, never logged, never rendered in full).
-# NOTE: SMTP on Render free tier is unproven -- the Settings test-email
-# button is how the owner finds out whether it connects at all.
+# Email (Dec 2026) -- invoice PDFs + offer broadcasts.
+# Two transports, stdlib only, no new dependency. Credentials live in
+# Settings (never in code, never logged, never rendered in full).
+# BREVO FIRST: Render's free tier blocks outbound SMTP (ports 25/465/587
+# all fail with [Errno 101] Network is unreachable, confirmed live 2 Dec
+# 2026), so mail goes out through Brevo's HTTPS API (api.brevo.com, port
+# 443) whenever a Brevo API key is set. SMTP stays as a fallback for
+# servers where it works, tried only when no Brevo key is set.
 # ---------------------------------------------------------------------------
+BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
+BREVO_TIMEOUT = 15  # HTTPS API call; well under gunicorn's worker timeout.
 SMTP_TIMEOUT = 10  # Must stay well under gunicorn's 30s worker timeout
 # (render.yaml startCommand has no --timeout, so the default 30s
 # applies): a blocked SMTP connect used to hang the full 30s and the
@@ -8202,6 +8208,26 @@ def _smtp_config(db):
 def _smtp_configured(db):
     host, _port, user, password, _sec, sender, _name = _smtp_config(db)
     return bool(host and user and password and sender)
+
+
+def _brevo_config(db):
+    """(api_key, sender, sender_name) for Brevo. The sender is the
+    Gmail the owner verified in Brevo: the SMTP sender field when set,
+    else the SMTP user. Brevo needs no SMTP host/port/password."""
+    key = get_setting(db, "brevo_api_key")
+    sender = get_setting(db, "smtp_sender") or get_setting(db, "smtp_user")
+    name = get_setting(db, "smtp_sender_name") or get_setting(db, "shop_name", "Sales & Inventory")
+    return key, sender, name
+
+
+def _brevo_configured(db):
+    key, sender, _name = _brevo_config(db)
+    return bool(key and sender and _valid_email(sender))
+
+
+def _email_configured(db):
+    """True when any send path is usable: Brevo key + sender, or SMTP."""
+    return _brevo_configured(db) or _smtp_configured(db)
 
 
 def _customer_email_by_phone(db, phone_no):
@@ -8317,11 +8343,63 @@ def _smtp_send(db, msg):
     return _smtp_send_many(db, [msg])[0]
 
 
+def _send_brevo(db, msg_dict):
+    """Send one mail via Brevo's HTTPS API (POST api.brevo.com).
+    msg_dict: to_email, to_name, subject, html, text (optional),
+    attachment (optional (filename, bytes, mimetype)). Returns
+    (ok, detail). Never raises: every failure is a graceful
+    (False, detail) like the SMTP path, and the caller logs it.
+    The API key is never put in a log line or a detail string."""
+    key, sender, sender_name = _brevo_config(db)
+    if not (key and sender):
+        return False, "Brevo is not set up yet — add the Brevo API key in Settings first"
+    payload = {
+        "sender": {"name": sender_name or "", "email": sender},
+        "to": [{"email": msg_dict["to_email"], "name": msg_dict.get("to_name") or ""}],
+        "subject": msg_dict["subject"],
+        "htmlContent": msg_dict["html"],
+    }
+    if msg_dict.get("text"):
+        payload["textContent"] = msg_dict["text"]
+    attachment = msg_dict.get("attachment")
+    if attachment is not None:
+        filename, data, _mimetype = attachment
+        payload["attachment"] = [{"content": base64.b64encode(data).decode("ascii"),
+                                  "name": filename}]
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(BREVO_API_URL, data=body, method="POST")
+    req.add_header("api-key", key)
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=BREVO_TIMEOUT) as resp:
+            status = resp.getcode()
+            resp_body = resp.read()
+        if 200 <= status < 300:
+            return True, "Sent via Brevo"
+        return False, "Brevo error %d: %s" % (status, resp_body.decode("utf-8", "replace")[:300])
+    except urllib.error.HTTPError as e:
+        try:
+            err_body = e.read().decode("utf-8", "replace")
+        except Exception:
+            err_body = ""
+        return False, "Brevo error %d: %s" % (e.code, err_body[:300])
+    except Exception as e:
+        return False, "Could not reach Brevo: %s" % str(e)[:200]
+
+
 def _send_email(db, *, to_email, to_name, subject, html, text=None, attachment=None):
-    """Send one mail to one address. Returns (ok, detail)."""
+    """Send one mail to one address. Returns (ok, detail).
+    Brevo (HTTPS API) is tried first when its key is set -- Render
+    blocks outbound SMTP -- otherwise the SMTP path is used unchanged."""
+    if _brevo_configured(db):
+        return _send_brevo(db, {
+            "to_email": to_email, "to_name": to_name, "subject": subject,
+            "html": html, "text": text, "attachment": attachment,
+        })
     _host, _port, _user, _pw, _sec, sender, sender_name = _smtp_config(db)
     if not _smtp_configured(db):
-        return False, "Email is not set up yet — add the SMTP details in Settings first"
+        return False, "Email is not set up yet — add the Brevo API key or the SMTP details in Settings first"
     msg = _build_email(sender=sender, sender_name=sender_name, to_email=to_email,
                        to_name=to_name, subject=subject, html=html, text=text,
                        attachment=attachment)
@@ -10072,12 +10150,11 @@ def send_offers():
         if len(recipients) > EMAIL_BROADCAST_CAP:
             flash("Too many recipients (%d) — at most %d customers per send. Split the list and send in batches." % (len(recipients), EMAIL_BROADCAST_CAP), "error")
             return redirect(url_for("send_offers"))
-        if not _smtp_configured(db):
-            flash("Email is not set up yet — add the SMTP details in Settings first.", "error")
+        if not _email_configured(db):
+            flash("Email is not set up yet — add the Brevo API key or the SMTP details in Settings first.", "error")
             return redirect(url_for("send_offers"))
         shop_name = get_setting(db, "shop_name", "Sales & Inventory")
-        _host, _port, _user, _pw, _sec, sender, sender_name = _smtp_config(db)
-        messages = []
+        bodies = []
         for name, email in recipients:
             greet = name or "Customer"
             html = ("<p>Namaste %s,</p><p>%s</p>"
@@ -10085,9 +10162,20 @@ def send_offers():
                     % (_esc(greet), _esc(message).replace("\n", "<br>"), _esc(shop_name)))
             text = ("Namaste %s,\n\n%s\n\n--\n%s\nReply to this email to stop these offers."
                     % (greet, message, shop_name))
-            messages.append(_build_email(sender=sender, sender_name=sender_name, to_email=email,
-                                         to_name=name or "", subject=subject, html=html, text=text))
-        results = _smtp_send_many(db, messages)
+            bodies.append((name, email, html, text))
+        if _brevo_configured(db):
+            # Brevo has no shared-connection send: one HTTPS call per
+            # recipient. A failure (incl. a 429 rate-limit) fails only
+            # that recipient; the rest of the batch still goes out.
+            results = [_send_email(db, to_email=email, to_name=name or "",
+                                   subject=subject, html=html, text=text)
+                       for name, email, html, text in bodies]
+        else:
+            _host, _port, _user, _pw, _sec, sender, sender_name = _smtp_config(db)
+            messages = [_build_email(sender=sender, sender_name=sender_name, to_email=email,
+                                     to_name=name or "", subject=subject, html=html, text=text)
+                        for name, email, html, text in bodies]
+            results = _smtp_send_many(db, messages)
         sent = sum(1 for ok, _d in results if ok)
         for (name, email), (ok, detail) in zip(recipients, results):
             _log_email(db, "offer", email, subject, None, "sent" if ok else "failed", detail)
@@ -10367,6 +10455,14 @@ def settings():
                 flash("That SMTP password looks invalid.", "error")
                 return redirect(url_for("settings"))
             set_setting(db, "smtp_password", smtp_pw)
+        brevo_key = request.form.get("brevo_api_key", "").strip()
+        if request.form.get("clear_brevo_api_key"):
+            set_setting(db, "brevo_api_key", "")
+        elif brevo_key:
+            if len(brevo_key) > 200 or any(c.isspace() for c in brevo_key):
+                flash("That Brevo API key looks invalid.", "error")
+                return redirect(url_for("settings"))
+            set_setting(db, "brevo_api_key", brevo_key)
         db.commit()
         log_activity(db, "settings", "Updated shop settings (UPI ID %s)" % ("set" if upi_id else "cleared"))
         db.commit()
@@ -10391,9 +10487,10 @@ def settings():
     <div class="field"><label>Groq API key <span class="muted">(__GROQ_STATUS__)</span></label><input type="password" name="groq_api_key" autocomplete="off" placeholder="Paste to set or replace &mdash; free at console.groq.com"><label><input type="checkbox" name="clear_groq_api_key"> Remove saved key</label></div>
   </div>
   <label style="margin-top:6px"><input type="checkbox" name="ai_keyless" __KEYLESS__> Use the free keyless AI when no key works (questions about your shop totals are sent to a public free AI service; turn off to keep everything private)</label>
-  <h3 style="margin-top:22px">Email (SMTP)</h3>
-  <p class="hint" style="padding-left:0">Invoices and offer mails go through your mail account. Fill in your SMTP details — you type them here; they are stored only in this shop's database and the password is never shown again. If the test mail fails, SMTP may be blocked on this server.</p>
+  <h3 style="margin-top:22px">Email</h3>
+  <p class="hint" style="padding-left:0">Invoices and offer mails go out through Brevo when its API key is set below (recommended — this server blocks SMTP, so Brevo is how mail actually goes out). The sender is the Gmail you verified in Brevo, taken from the SMTP sender / user fields below. Keys are stored only in this shop's database and never shown again. The SMTP details are kept as a fallback for servers where SMTP works.</p>
   <div class="form-grid">
+    <div class="field"><label>Brevo API key <span class="muted">(__BREVO_STATUS__)</span></label><input type="password" name="brevo_api_key" autocomplete="off" placeholder="Paste to set or replace &mdash; free at brevo.com"><label><input type="checkbox" name="clear_brevo_api_key"> Remove saved key</label></div>
     <div class="field"><label>SMTP host</label><input name="smtp_host" value="__SMTP_HOST__" placeholder="smtp.gmail.com"></div>
     <div class="field"><label>SMTP port</label><input name="smtp_port" value="__SMTP_PORT__" placeholder="587" inputmode="numeric"></div>
     <div class="field"><label>SMTP user</label><input name="smtp_user" value="__SMTP_USER__" placeholder="you@gmail.com" autocomplete="off"></div>
@@ -10406,7 +10503,7 @@ def settings():
   <button type="submit">Save Settings</button></form>
 </div>
 <div class="panel"><h3>Send a Test Email</h3>
-  <p class="hint">Sends a short test message to the address you type — this checks the SMTP connection, login and send in one go.</p>
+  <p class="hint">Sends a short test message to the address you type — this checks the email setup and send in one go.</p>
   <form method="post" action="/settings/test-email"><div class="form-grid">
     <div class="field"><label>Send test to</label><input name="test_email" type="email" placeholder="you@example.com" required></div>
   </div><button type="submit">Send Test Email</button></form>
@@ -10415,6 +10512,7 @@ def settings():
         .replace("__GROQ_STATUS__", _key_status("groq_api_key", GROQ_API_KEY, db)) \
         .replace("__KEYLESS__", "checked" if (AI_KEYLESS_ENV and get_setting(db, "ai_keyless") != "off") else "").replace("__SHOP__", _esc(shop_name)).replace("__UPI__", _esc(upi_id)) \
         .replace("__SMTP_HOST__", _esc(get_setting(db, "smtp_host", "smtp.gmail.com"))).replace("__SMTP_PORT__", _esc(get_setting(db, "smtp_port", "587"))) \
+        .replace("__BREVO_STATUS__", _key_status("brevo_api_key", "", db)) \
         .replace("__SMTP_USER__", _esc(get_setting(db, "smtp_user"))).replace("__SMTP_PW_STATUS__", _key_status("smtp_password", "", db)) \
         .replace("__SEC_TLS__", "selected" if get_setting(db, "smtp_security", "starttls") != "ssl" else "").replace("__SEC_SSL__", "selected" if get_setting(db, "smtp_security", "starttls") == "ssl" else "") \
         .replace("__SMTP_SENDER__", _esc(get_setting(db, "smtp_sender"))).replace("__SMTP_SENDER_NAME__", _esc(get_setting(db, "smtp_sender_name"))) \
@@ -10430,13 +10528,13 @@ def settings_test_email():
     if not _valid_email(to_email):
         flash("Enter a valid email address for the test.", "error")
         return redirect(url_for("settings"))
-    if not _smtp_configured(db):
-        flash("Email is not set up yet — fill in the SMTP details above first.", "error")
+    if not _email_configured(db):
+        flash("Email is not set up yet — fill in the Brevo API key or the SMTP details above first.", "error")
         return redirect(url_for("settings"))
     shop_name = get_setting(db, "shop_name", "Sales & Inventory")
     ok, detail = _send_email(db, to_email=to_email, to_name="", subject="Test email — %s" % shop_name,
-                             html="<p>This is a test email from %s. If you can read this, SMTP works.</p>" % _esc(shop_name),
-                             text="This is a test email from %s. If you can read this, SMTP works." % shop_name)
+                             html="<p>This is a test email from %s. If you can read this, email works.</p>" % _esc(shop_name),
+                             text="This is a test email from %s. If you can read this, email works." % shop_name)
     _log_email(db, "test", to_email, "Test email — %s" % shop_name, None, "sent" if ok else "failed", detail)
     if ok:
         flash("Test email sent to %s." % to_email)
