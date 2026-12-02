@@ -1984,6 +1984,7 @@ _BODY_HI = {
     "<h3>1. Customer</h3>": "<h3>1. \u0917\u094d\u0930\u093e\u0939\u0915</h3>",
     "<h3>2. Add Products</h3>": "<h3>2. \u0909\u0924\u094d\u092a\u093e\u0926 \u091c\u094b\u0921\u093c\u0947\u0902</h3>",
     "<h3>3. Bill Summary</h3>": "<h3>3. \u092c\u093f\u0932 \u0938\u093e\u0930\u093e\u0902\u0936</h3>",
+    "UPI ID Settings mein daalein \u2014 QR dikhane ke liye.": "QR \u0926\u093f\u0916\u093e\u0928\u0947 \u0915\u0947 \u0932\u093f\u090f Settings \u092e\u0947\u0902 UPI ID \u0921\u093e\u0932\u0947\u0902\u0964",
     ">Generate Bill</button>": ">\u092c\u093f\u0932 \u092c\u0928\u093e\u090f\u0902</button>",
     "<h3>Next 7 days estimate</h3>": "<h3>\u0905\u0917\u0932\u0947 7 \u0926\u093f\u0928 \u0915\u093e \u0905\u0928\u0941\u092e\u093e\u0928</h3>",
     "Based on the last 30 days\u2019 average daily revenue of": "\u092a\u093f\u091b\u0932\u0947 30 \u0926\u093f\u0928 \u0915\u0940 \u0914\u0938\u0924 \u0926\u0948\u0928\u093f\u0915 \u0915\u092e\u093e\u0908",
@@ -7446,6 +7447,10 @@ def billing():
             email_by_phone[ph] = em
         email_by_name[(r["name"] or "").strip().lower()] = em
     email_json = json.dumps({"by_phone": email_by_phone, "by_name": email_by_name}).replace("<", "\\u003c")
+    upi_json = json.dumps({
+        "upi_id": get_setting(db, "upi_id") or "",
+        "shop_name": get_setting(db, "shop_name", "Sales & Inventory") or "Sales & Inventory",
+    }).replace("<", "\\u003c")
     body = """
 <h2>Billing</h2>
 <p class="hint">Mall counter jaisa bill — pehle customer ka naam + phone, phir products scan ya search karke cart mein jodein, phir Generate Bill dabayein. GST invoice turant ban jayega.</p>
@@ -7476,8 +7481,13 @@ def billing():
   </dl>
   <div class="form-grid">
     <div class="field"><label>Discount (₹)</label><input name="discount" id="billDiscount" type="number" step="0.01" min="0" value="0"></div>
-    <div class="field"><label>Payment Method</label><select name="method"><option>Cash</option><option>UPI</option><option>Card</option></select></div>
+    <div class="field"><label>Payment Method</label><select name="method" id="billMethod"><option>Cash</option><option>UPI</option><option>Card</option></select></div>
   </div>
+  <div id="billUpiQrBlock" style="display:none;text-align:center;margin-top:14px;padding:14px;border:1px dashed var(--line);border-radius:12px">
+    <div id="billUpiQr" style="display:inline-block"></div>
+    <p class="muted" id="billUpiQrText" style="margin:10px 0 0"></p>
+  </div>
+  <div id="billUpiQrHint" class="hint" style="display:none">UPI ID Settings mein daalein — QR dikhane ke liye.</div>
   <div id="billFormError" class="hint" style="color:#b42318;font-weight:600"></div>
   <button type="submit">Generate Bill</button>
 </div>
@@ -7486,6 +7496,7 @@ __SCAN_UI__
 <script>
 (function () {
   var PRODS = __BILL_PROD_JSON__;
+  var UPI = __BILL_UPI_JSON__;
   var cart = {};
   var searchInput = document.getElementById('billSearch');
   var list = document.getElementById('billSuggest');
@@ -7493,6 +7504,11 @@ __SCAN_UI__
   var cartBody = document.getElementById('billCartBody');
   var emptyHint = document.getElementById('billEmptyHint');
   var discountInput = document.getElementById('billDiscount');
+  var methodSelect = document.getElementById('billMethod');
+  var qrBlock = document.getElementById('billUpiQrBlock');
+  var qrBox = document.getElementById('billUpiQr');
+  var qrText = document.getElementById('billUpiQrText');
+  var qrHint = document.getElementById('billUpiQrHint');
   var formError = document.getElementById('billFormError');
   var custName = document.getElementById('billCustName');
   var form = document.getElementById('billForm');
@@ -7515,7 +7531,35 @@ __SCAN_UI__
     set('billSubtotal', subtotal); set('billTaxable', taxable);
     set('billCgst', cgst); set('billSgst', sgst); set('billTotal', total);
     if (emptyHint) emptyHint.style.display = count ? 'none' : '';
+    updateUpiQr(total);
     return { subtotal: subtotal, discount: discount, taxable: taxable, total: total, count: count };
+  }
+  // UPI payment QR: shown only when method is UPI, a UPI ID is saved
+  // and the live total is above 0. The link carries the CURRENT total
+  // (incl. GST, after discount), so every cart/discount/method change
+  // re-renders it via totals(). Brevo-style fallback: if the QR lib
+  // did not load, show the UPI ID + amount + link as plain text.
+  function updateUpiQr(total) {
+    if (qrBlock) qrBlock.style.display = 'none';
+    if (qrHint) qrHint.style.display = 'none';
+    if (!methodSelect || methodSelect.value !== 'UPI') return;
+    var upiId = (UPI && UPI.upi_id) || '';
+    if (!upiId) { if (qrHint) qrHint.style.display = ''; return; }
+    if (!(total > 0)) return;
+    if (qrBlock) qrBlock.style.display = '';
+    var link = 'upi://pay?pa=' + encodeURIComponent(upiId) +
+      '&pn=' + encodeURIComponent((UPI && UPI.shop_name) || 'Sales & Inventory') +
+      '&am=' + Number(total).toFixed(2) + '&cu=INR';
+    if (!window.QRCode) {
+      if (qrBox) qrBox.innerHTML = '';
+      if (qrText) qrText.textContent = 'Scan karke ' + rs(total) + ' pay karein · UPI ID: ' + upiId + ' · UPI link: ' + link;
+      return;
+    }
+    if (qrText) qrText.textContent = 'Scan karke ' + rs(total) + ' pay karein · UPI ID: ' + upiId;
+    if (qrBox) {
+      qrBox.innerHTML = '';
+      try { new QRCode(qrBox, { text: link, width: 180, height: 180, correctLevel: QRCode.CorrectLevel.M }); } catch (e) {}
+    }
   }
   function renderCart() {
     var codes = Object.keys(cart);
@@ -7609,6 +7653,7 @@ __SCAN_UI__
     renderCart();
   });
   if (discountInput) discountInput.addEventListener('input', function () { totals(); });
+  if (methodSelect) methodSelect.addEventListener('change', function () { totals(); });
   form.addEventListener('submit', function (e) {
     var t = totals();
     if (!custName || !custName.value.trim()) {
@@ -7651,6 +7696,7 @@ __SCAN_UI__
 """
     body = body.replace("__BILL_CUST_OPTS__", cust_opts)
     body = body.replace("__BILL_EMAIL_JSON__", email_json)
+    body = body.replace("__BILL_UPI_JSON__", upi_json)
     body = body.replace("__SCAN_UI__", scan_ui("billing", "[]", json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])))
     body = body.replace("__BILL_PROD_JSON__", prod_json)
     return page("Billing", body, active="billing")

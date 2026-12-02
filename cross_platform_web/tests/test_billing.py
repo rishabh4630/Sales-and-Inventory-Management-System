@@ -356,6 +356,90 @@ class BillingRouteTests(unittest.TestCase):
         self.assertIn("data-del", bill_js[0])
 
 
+def _upi_json_from_page(h):
+    m = re.search(r"var UPI = (\{.*?\});", h, re.S)
+    assert m is not None, "UPI JSON missing on /billing"
+    return json.loads(m.group(1))
+
+
+class BillingUpiQrTests(unittest.TestCase):
+    """Bill Summary UPI QR: shown only for UPI method with a saved UPI
+    ID; hint instead when no UPI ID is saved."""
+
+    def setUp(self):
+        db = _db()
+        self._prev_upi = appmod.get_setting(db, "upi_id")
+        self._prev_shop = appmod.get_setting(db, "shop_name")
+        db.close()
+        self.c = make_client()
+
+    def tearDown(self):
+        db = _db()
+        for key, prev in (("upi_id", self._prev_upi),
+                          ("shop_name", self._prev_shop)):
+            if prev:
+                appmod.set_setting(db, key, prev)
+            else:
+                db.execute("DELETE FROM settings WHERE key=?", (key,))
+        db.commit()
+        db.close()
+
+    def _set_upi(self, upi_id, shop_name="Test Shop"):
+        db = _db()
+        appmod.set_setting(db, "upi_id", upi_id)
+        appmod.set_setting(db, "shop_name", shop_name)
+        db.commit()
+        db.close()
+
+    def test_qr_block_present_with_upi_id(self):
+        self._set_upi("shop@okhdfcbank")
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertEqual(self.c.get("/billing").status_code, 200)
+        for needle in [
+            'id="billMethod"',  # payment-method select has an id for the JS
+            'id="billUpiQrBlock"',
+            'id="billUpiQr"',
+            'id="billUpiQrText"',
+            'id="billUpiQrHint"',
+            "UPI ID Settings mein daalein",  # hint text (hidden until needed)
+            "updateUpiQr",  # the QR refresh function
+            "upi://pay?pa=",  # UPI-link builder
+            "encodeURIComponent",
+            "new QRCode",
+        ]:
+            self.assertIn(needle, h, "missing on /billing: %s" % needle)
+        upi = _upi_json_from_page(h)
+        self.assertEqual(upi["upi_id"], "shop@okhdfcbank")
+        self.assertEqual(upi["shop_name"], "Test Shop")
+
+    def test_qr_hint_without_upi_id(self):
+        self._set_upi("")
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertEqual(self.c.get("/billing").status_code, 200)
+        # Hint is rendered; the embedded UPI data carries no UPI ID, so
+        # no QR can be built for one.
+        self.assertIn("UPI ID Settings mein daalein", h)
+        self.assertIn('id="billUpiQrHint"', h)
+        upi = _upi_json_from_page(h)
+        self.assertEqual(upi["upi_id"], "")
+
+    def test_qr_js_tracks_live_total_and_method(self):
+        self._set_upi("shop@okhdfcbank")
+        h = self.c.get("/billing").get_data(as_text=True)
+        scripts = re.findall(r"<script>(.*?)</script>", h, re.S)
+        bill_js = [s for s in scripts if "billSearch" in s]
+        self.assertEqual(len(bill_js), 1)
+        js = bill_js[0]
+        # QR refreshes from totals() (cart/qty/discount changes) and on
+        # payment-method change; amount is 2-decimal like the invoice.
+        self.assertIn("updateUpiQr(total);", js)
+        self.assertIn("methodSelect.addEventListener('change'", js)
+        self.assertIn("&am=' + Number(total).toFixed(2) + '&cu=INR'", js)
+        self.assertIn("correctLevel: QRCode.CorrectLevel.M", js)
+        # No-QRCode fallback shows the UPI ID + amount as plain text.
+        self.assertIn("if (!window.QRCode)", js)
+
+
 class BillingValidationTests(unittest.TestCase):
     def setUp(self):
         self.c = make_client()
