@@ -2067,6 +2067,25 @@ _BODY_HI = {
     "Refund is calculated automatically: unit price x qty, less the proportional share of the order discount.": "\u0930\u093f\u092b\u0902\u0921 \u0905\u092a\u0928\u0947 \u0906\u092a \u0928\u093f\u0915\u0932\u0924\u093e \u0939\u0948: \u0907\u0915\u093e\u0908 \u0915\u0940\u092e\u0924 \u00d7 \u092e\u093e\u0924\u094d\u0930\u093e, \u0911\u0930\u094d\u0921\u0930 \u091b\u0942\u091f \u0915\u093e \u0906\u0928\u0941\u092a\u093e\u0924\u093f\u0915 \u0939\u093f\u0938\u094d\u0938\u093e \u0918\u091f\u093e\u0915\u0930\u0964",
     "Record Return": "\u0935\u093e\u092a\u0938\u0940 \u0926\u0930\u094d\u091c \u0915\u0930\u0947\u0902",
     "No returns recorded yet.": "\u0905\u092d\u0940 \u0915\u094b\u0908 \u0935\u093e\u092a\u0938\u0940 \u0926\u0930\u094d\u091c \u0928\u0939\u0940\u0902\u0964",
+    "<label>Reason</label>": "<label>कारण</label>",
+    "<th>Reason</th>": "<th>कारण</th>",
+    ">Damaged product<": ">क्षतिग्रस्त उत्पाद<",
+    ">Wrong item delivered<": ">गलत सामान मिला<",
+    ">Defective / not working<": ">खराब / काम नहीं कर रहा<",
+    ">Changed mind<": ">मन बदल गया<",
+    ">Size / fit issue<": ">साइज़ / फिट की समस्या<",
+    ">Quality not as expected<": ">उम्मीद जैसी गुणवत्ता नहीं<",
+    ">Not as described<": ">जैसा बताया था वैसा नहीं<",
+    ">Late delivery<": ">देर से डिलीवरी<",
+    ">Missing parts / accessories<": ">पुर्ज़े / सामान गायब<",
+    ">Expired / near expiry<": ">एक्सपायरी / एक्सपायरी के पास<",
+    ">Duplicate order<": ">दोहरा ऑर्डर<",
+    ">Other</label>": ">अन्य</label>",
+    ">Other</td>": ">अन्य</td>",
+    ">Show more</button>": ">और दिखाएं</button>",
+    'data-more="Show more"': 'data-more="और दिखाएं"',
+    'data-less="Show less"': 'data-less="कम दिखाएं"',
+    'placeholder="Specify reason"': 'placeholder="कारण लिखें"',
     # --- expenses ---
     "<h2>Shop Expenses</h2>": "<h2>\u0926\u0941\u0915\u093e\u0928 \u0915\u0947 \u0916\u0930\u094d\u091a</h2>",
     "Rent, electricity, salary and other running costs. Recorded expenses flow into the P&amp;L report \u2014 net profit is revenue minus cost price and these expenses. Only an admin can delete an expense.": "\u0915\u093f\u0930\u093e\u092f\u093e, \u092c\u093f\u091c\u0932\u0940, \u0935\u0947\u0924\u0928 \u0914\u0930 \u0905\u0928\u094d\u092f \u091a\u0932 \u0930\u0939\u0947 \u0916\u0930\u094d\u091a\u0964 \u0926\u0930\u094d\u091c \u0916\u0930\u094d\u091a P&amp;L \u0930\u093f\u092a\u094b\u0930\u094d\u091f \u092e\u0947\u0902 \u091c\u093e\u0924\u0947 \u0939\u0948\u0902 \u2014 \u0936\u0941\u0926\u094d\u0927 \u0932\u093e\u092d = \u0915\u092e\u093e\u0908 \u0918\u091f\u093e \u0932\u093e\u0917\u0924 \u0914\u0930 \u092f\u0947 \u0916\u0930\u094d\u091a\u0964 \u0938\u093f\u0930\u094d\u092b \u090f\u0921\u092e\u093f\u0928 \u0916\u0930\u094d\u091a \u0939\u091f\u093e \u0938\u0915\u0924\u093e \u0939\u0948\u0964",
@@ -2329,6 +2348,12 @@ button:hover, .btn:hover { filter: brightness(1.06); transform: translateY(-1px)
 .form-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 14px; }
 .field label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-soft); margin-bottom: 6px; }
 .field input, .field select { width: 100%; }
+.reason-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; margin: 4px 0 10px; }
+.reason-grid[hidden] { display: none; }
+.reason-grid label { margin-bottom: 0; }
+@media (max-width: 640px) {
+  .reason-grid { grid-template-columns: 1fr; }
+}
 label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-soft); margin-bottom: 6px; }
 label input { margin-top: 6px; width: 100%; }
 .flash { padding: 12px 14px; border-radius: 12px; font-size: 14px; margin-bottom: 16px; background: #eff6ff; color: #1e40af; border: 1px solid #dbeafe; border-left: 4px solid var(--brand-1); }
@@ -7560,12 +7585,34 @@ def invoice_pdf(orderno):
 # ---------------------------------------------------------------------------
 # Enterprise routes - Returns & Refunds
 # ---------------------------------------------------------------------------
+# Preset return reasons shown as radio options (first 6 visible, the rest
+# behind "Show more"). "Other" reveals a free-text box; the stored value is
+# always the chosen reason (or the typed text for Other).
+RETURN_REASONS = [
+    "Damaged product",
+    "Wrong item delivered",
+    "Defective / not working",
+    "Changed mind",
+    "Size / fit issue",
+    "Quality not as expected",
+    "Not as described",
+    "Late delivery",
+    "Missing parts / accessories",
+    "Expired / near expiry",
+    "Duplicate order",
+    "Other",
+]
+
+
 @app.route("/returns", methods=["GET", "POST"])
 def returns():
     db = get_db()
     if request.method == "POST":
         orderno = request.form.get("orderno", "").strip()
-        reason = request.form.get("reason", "").strip() or "Customer return"
+        reason = request.form.get("reason", "").strip()
+        if reason == "Other":
+            reason = request.form.get("reason_other", "").strip() or "Other"
+        reason = reason or "Customer return"
         try:
             qty = int(request.form.get("qty", "0"))
         except ValueError:
@@ -7627,6 +7674,12 @@ def returns():
            _esc(o["orderno"]), _esc(o["c_name"]), _esc(o["p_name"]), o["qty"])
         for o in orders
     )
+    def _reason_radio(r, required=False):
+        return ('<label><input type="radio" name="reason" value="%s"%s>%s</label>'
+                % (_esc(r), " required" if required else "", _esc(r)))
+    reason_first = "".join(_reason_radio(r, required=(i == 0))
+                           for i, r in enumerate(RETURN_REASONS[:6]))
+    reason_more = "".join(_reason_radio(r) for r in RETURN_REASONS[6:])
     body = """
 <h2>Returns &amp; Refunds</h2>
 <p class="hint">Returned items go back into stock and the refund is recorded. Staff can record returns; only an admin can delete a return record.</p>
@@ -7634,12 +7687,17 @@ def returns():
   <form method="post" action="/returns"><div class="form-grid">
     <div class="field"><label>Order</label><select name="orderno">%s</select></div>
     <div class="field"><label>Quantity to Return</label><input name="qty" type="number" min="1" value="1"></div>
-    <div class="field"><label>Reason</label><input name="reason" placeholder="e.g. Damaged, wrong item, changed mind"></div>
+  </div>
+  <div class="field" onchange="document.getElementById('reasonOther').hidden=!document.querySelector('input[name=reason][value=Other]').checked;"><label>Reason</label>
+    <div class="reason-grid">%s</div>
+    <div class="reason-grid" id="reasonMore" hidden>%s</div>
+    <button type="button" class="btn-small btn-ghost" data-more="Show more" data-less="Show less" onclick="var m=document.getElementById('reasonMore');m.hidden=!m.hidden;this.textContent=m.hidden?this.dataset.more:this.dataset.less;">Show more</button>
+    <input name="reason_other" id="reasonOther" placeholder="Specify reason" hidden style="margin-top:10px">
   </div><p class="hint">Refund is calculated automatically: unit price x qty, less the proportional share of the order discount.</p>
   <button type="submit">Record Return</button></form>
 </div>
 <div class="panel"><table><tr><th>Order</th><th>Customer</th><th>Product</th><th class='num'>Qty</th><th>Reason</th><th class='num'>Refund</th><th>Date</th><th>By</th><th></th></tr>%s</table></div>
-""" % (order_opts, body_rows if body_rows else "<tr><td colspan='9' class='muted'>No returns recorded yet.</td></tr>")
+""" % (order_opts, reason_first, reason_more, body_rows if body_rows else "<tr><td colspan='9' class='muted'>No returns recorded yet.</td></tr>")
     return page("Returns & Refunds", body, active="returns")
 
 
@@ -8685,15 +8743,33 @@ def api_ai_insights():
 HOLIDAY_URL = "https://date.nager.at/api/v3/PublicHolidays/%d/IN"
 _HOLIDAY_CACHE = {"at": 0.0, "rows": []}
 
+# Nager.Date returns HTTP 204 (no data) for India — verified 2 Dec 2026:
+# PublicHolidays/2025/IN and /2026/IN are both empty while /2026/US works.
+# Fall back to fixed-date Indian holidays so the dashboard "stock up" card
+# still shows something. Only fixed Gregorian dates are listed — movable
+# festivals (Holi/Eid/Diwali) are left out rather than guessed.
+_FIXED_IN_HOLIDAYS = [("01-01", "New Year's Day"), ("01-26", "Republic Day"),
+                      ("05-01", "Labour Day"), ("08-15", "Independence Day"),
+                      ("10-02", "Gandhi Jayanti"), ("11-14", "Children's Day"),
+                      ("12-25", "Christmas Day")]
+
+
+def _india_fixed_holidays(year):
+    return [{"date": "%d-%s" % (year, md), "name": name}
+            for md, name in _FIXED_IN_HOLIDAYS]
+
 
 def _fetch_holidays(year):
     try:
         req = urllib.request.Request(HOLIDAY_URL % year, headers={"User-Agent": "SalesInventoryApp/1.0"})
         with urllib.request.urlopen(req, timeout=6) as resp:
             rows = json.loads(resp.read(300000).decode("utf-8", "replace"))
-        return [r for r in rows if isinstance(r, dict) and r.get("date")]
+        rows = [r for r in rows if isinstance(r, dict) and r.get("date")]
+        if rows:
+            return rows
     except Exception:
-        return []
+        pass
+    return _india_fixed_holidays(year)
 
 
 def _upcoming_holidays(limit=4):
