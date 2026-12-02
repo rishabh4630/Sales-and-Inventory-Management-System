@@ -326,7 +326,10 @@ class BrevoSendTests(unittest.TestCase):
         self.assertEqual(req.get_header("Api-key"), BREVO_KEY)
         self.assertEqual(req.get_header("Content-type"), "application/json")
         self.assertEqual(payload["sender"], {"name": "Test Shop", "email": "shop@test.local"})
-        self.assertEqual(payload["to"], [{"email": "owner@test.local", "name": ""}])
+        # Brevo rejects an empty-string name ("name is missing in to"),
+        # so a nameless recipient is sent with the name key omitted.
+        self.assertEqual(payload["to"], [{"email": "owner@test.local"}])
+        self.assertNotIn("name", payload["to"][0])
         self.assertIn("Test email", payload["subject"])
         self.assertIn("email works", payload["htmlContent"])
         self.assertIn("email works", payload["textContent"])

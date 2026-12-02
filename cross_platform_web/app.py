@@ -8353,9 +8353,18 @@ def _send_brevo(db, msg_dict):
     key, sender, sender_name = _brevo_config(db)
     if not (key and sender):
         return False, "Brevo is not set up yet — add the Brevo API key in Settings first"
+    # Brevo rejects an empty-string name ("name is missing in to") but
+    # accepts the key omitted entirely -- so only include a name when
+    # it is non-empty (test emails carry no recipient name).
+    sender_entry = {"email": sender}
+    if sender_name:
+        sender_entry["name"] = sender_name
+    to_entry = {"email": msg_dict["to_email"]}
+    if msg_dict.get("to_name"):
+        to_entry["name"] = msg_dict["to_name"]
     payload = {
-        "sender": {"name": sender_name or "", "email": sender},
-        "to": [{"email": msg_dict["to_email"], "name": msg_dict.get("to_name") or ""}],
+        "sender": sender_entry,
+        "to": [to_entry],
         "subject": msg_dict["subject"],
         "htmlContent": msg_dict["html"],
     }
