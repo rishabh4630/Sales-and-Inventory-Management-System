@@ -9,6 +9,8 @@ customer_orders from the orderno-PK schema to the new id-PK schema.
 
 Run: <venv python> test_billing.py
 """
+import base64
+import io
 import json
 import os
 import re
@@ -19,6 +21,8 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
+from unittest import mock
 
 WORK = tempfile.mkdtemp(prefix="billing-test-")
 APP_SRC = os.path.expanduser("~/workspace/sales-inventory-web-src/cross_platform_web/app.py")
@@ -107,14 +111,176 @@ def _order_rows(orderno):
     return rows
 
 
-def post_bill(c, lines, name="Bill Test", phone="98765 43210", discount="0", method="Cash"):
+def post_bill(c, lines, name="Bill Test", phone="98765 43210", discount="0", method="Cash", email=None):
     """lines: list of (p_id, qty). Posts the same shape the billing page's
     cart sends (one p_id + qty pair per cart line)."""
     data = {"c_name": name, "phone_no": phone, "discount": discount, "method": method}
+    if email is not None:
+        data["email"] = email
     # Flask test client: pass lists for repeated fields.
     data["p_id"] = [p for p, _ in lines]
     data["qty"] = [str(q) for _, q in lines]
     return c.post("/billing", data=data)
+
+
+# --- Auto-email test doubles (same pattern as test_brevo.py) -----------
+BREVO_KEY = "xkeysib-test-dummy"
+
+
+def email_log_rows(kind=None):
+    db = _db()
+    db.row_factory = sqlite3.Row
+    if kind:
+        rows = db.execute("SELECT * FROM email_log WHERE kind=? ORDER BY id", (kind,)).fetchall()
+    else:
+        rows = db.execute("SELECT * FROM email_log ORDER BY id").fetchall()
+    db.close()
+    return rows
+
+
+def configure_brevo(sender="shop@test.local", key=BREVO_KEY, sender_name="Test Shop"):
+    db = _db()
+    for k, v in [("brevo_api_key", key), ("smtp_sender", sender),
+                 ("smtp_sender_name", sender_name)]:
+        appmod.set_setting(db, k, v)
+    db.commit()
+    db.close()
+
+
+def clear_brevo():
+    db = _db()
+    appmod.set_setting(db, "brevo_api_key", "")
+    db.commit()
+    db.close()
+
+
+def configure_smtp(security="starttls", port="587", password="SmtpPass123"):
+    db = _db()
+    for key, val in [
+        ("smtp_host", "smtp.test.local"),
+        ("smtp_port", port),
+        ("smtp_user", "shop@test.local"),
+        ("smtp_password", password),
+        ("smtp_security", security),
+        ("smtp_sender", "shop@test.local"),
+        ("smtp_sender_name", "Test Shop"),
+    ]:
+        appmod.set_setting(db, key, val)
+    db.commit()
+    db.close()
+
+
+def clear_smtp_config():
+    db = _db()
+    for key in ("smtp_host", "smtp_port", "smtp_user", "smtp_password",
+                "smtp_security", "smtp_sender", "smtp_sender_name"):
+        appmod.set_setting(db, key, "")
+    db.commit()
+    db.close()
+
+
+def clear_all_email_config():
+    clear_brevo()
+    clear_smtp_config()
+
+
+class FakeSMTP:
+    """Records connections; never touches the network."""
+    instances = []
+
+    def __init__(self, host, port, timeout=None):
+        self.host = host
+        self.port = port
+        self.timeout = timeout
+        self.sent = []
+        self.tls_started = False
+        self.login_args = None
+        type(self).instances.append(self)
+
+    def ehlo(self):
+        return (250, b"OK")
+
+    def starttls(self):
+        self.tls_started = True
+        return (220, b"OK")
+
+    def login(self, user, password):
+        self.login_args = (user, password)
+        return (235, b"OK")
+
+    def send_message(self, msg):
+        self.sent.append(msg)
+        return {}
+
+    def quit(self):
+        return (221, b"OK")
+
+
+class FakeSMTPSSL(FakeSMTP):
+    instances = []
+
+
+def patch_smtp(smtp_cls=FakeSMTP, ssl_cls=FakeSMTPSSL):
+    return (mock.patch.object(appmod.smtplib, "SMTP", smtp_cls),
+            mock.patch.object(appmod.smtplib, "SMTP_SSL", ssl_cls))
+
+
+class FakeBrevoResponse:
+    """Minimal urlopen response: status + JSON body, context-manager."""
+    def __init__(self, status=201, body=b'{"messageId":"test-message-id"}'):
+        self._status = status
+        self._body = body
+
+    def getcode(self):
+        return self._status
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class FakeBrevo:
+    """Records urlopen calls; returns canned Brevo responses. Set the
+    class attrs per test: status/body for every call, or `error` to
+    raise every call."""
+    calls = []
+    status = 201
+    body = b'{"messageId":"test-message-id"}'
+    error = None
+
+    def __call__(self, request, timeout=None):
+        type(self).calls.append((request, timeout))
+        if type(self).error is not None:
+            raise type(self).error
+        return FakeBrevoResponse(type(self).status, type(self).body)
+
+    @classmethod
+    def reset(cls, status=201, body=b'{"messageId":"test-message-id"}', error=None):
+        cls.calls = []
+        cls.status = status
+        cls.body = body
+        cls.error = error
+
+
+def patch_brevo():
+    return mock.patch.object(appmod.urllib.request, "urlopen", FakeBrevo())
+
+
+def brevo_http_error(code, body):
+    return urllib.error.HTTPError(
+        "https://api.brevo.com/v3/smtp/email", code, "Error", {},
+        io.BytesIO(body))
+
+
+def last_payload():
+    """(Request, parsed JSON body) of the most recent Brevo call."""
+    req, _timeout = FakeBrevo.calls[-1]
+    return req, json.loads(req.data)
 
 
 class BillingRouteTests(unittest.TestCase):
@@ -428,6 +594,150 @@ class BillingSuccessTests(unittest.TestCase):
         ).fetchone()
         db.close()
         self.assertIsNotNone(row, "billing activity log missing")
+
+
+class BillingAutoEmailTests(unittest.TestCase):
+    """Generate Bill auto-emails the invoice when a recipient email is
+    known -- same PDF mail as the manual Email-invoice button, via the
+    shared _send_invoice_email helper. A failed send must never block
+    or undo the sale."""
+
+    def setUp(self):
+        clear_all_email_config()
+        self.c = make_client()
+        _set_stock("P001", 10)
+
+    def tearDown(self):
+        clear_all_email_config()
+
+    def _bill_with_email(self, name, phone, email):
+        r = post_bill(self.c, [("P001", 1)], name=name, phone=phone, email=email)
+        self.assertEqual(r.status_code, 302, "bill should redirect to invoice")
+        loc = r.headers["Location"]
+        self.assertTrue(loc.startswith("/invoice/SO-"), "redirect not to invoice: %s" % loc)
+        return loc.rsplit("/", 1)[-1], loc
+
+    def test_bill_with_email_brevo_sends(self):
+        configure_brevo()
+        FakeBrevo.reset()
+        FakeSMTP.instances.clear()
+        p1, p2 = patch_smtp()
+        with patch_brevo(), p1, p2:
+            orderno, loc = self._bill_with_email(
+                "Auto Brevo", "98765 00001", "cust@test.local")
+        rows = _order_rows(orderno)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(_stock("P001")[0], 9)
+        h = self.c.get(loc).get_data(as_text=True)
+        self.assertIn("Bill %s ban gaya" % orderno, h)
+        self.assertIn("Bill cust@test.local ko email kar diya", h)
+        self.assertEqual(len(FakeBrevo.calls), 1)
+        self.assertEqual(len(FakeSMTP.instances), 0)  # SMTP never touched
+        req, payload = last_payload()
+        self.assertEqual(req.full_url, "https://api.brevo.com/v3/smtp/email")
+        self.assertEqual(payload["to"], [{"email": "cust@test.local", "name": "Auto Brevo"}])
+        self.assertIn("Invoice INV-", payload["subject"])
+        att = payload["attachment"]
+        self.assertEqual(len(att), 1)
+        self.assertTrue(att[0]["name"].endswith(".pdf"))
+        self.assertTrue(base64.b64decode(att[0]["content"]).startswith(b"%PDF"))
+        log = email_log_rows("invoice")
+        self.assertEqual(log[-1]["status"], "sent")
+        self.assertEqual(log[-1]["to_email"], "cust@test.local")
+        self.assertEqual(log[-1]["orderno"], orderno)
+
+    def test_bill_with_email_brevo_fails_bill_still_created(self):
+        configure_brevo()
+        FakeBrevo.reset(error=brevo_http_error(
+            401, b'{"message":"Key not found","code":"unauthorized"}'))
+        FakeSMTP.instances.clear()
+        p1, p2 = patch_smtp()
+        with patch_brevo(), p1, p2:
+            orderno, loc = self._bill_with_email(
+                "Auto Brevo Fail", "98765 00002", "fail@test.local")
+        # The sale stands: order + stock + delivery + payment all there.
+        self.assertEqual(len(_order_rows(orderno)), 1)
+        self.assertEqual(_stock("P001")[0], 9)
+        db = _db()
+        self.assertEqual(db.execute(
+            "SELECT COUNT(*) FROM deliveries WHERE orderno=?", (orderno,)).fetchone()[0], 1)
+        self.assertEqual(db.execute(
+            "SELECT COUNT(*) FROM payments WHERE orderno=?", (orderno,)).fetchone()[0], 1)
+        db.close()
+        h = self.c.get(loc).get_data(as_text=True)
+        self.assertIn("Bill %s ban gaya" % orderno, h)
+        self.assertIn("Email nahi bhej paye", h)
+        self.assertIn("Key not found", h)
+        self.assertEqual(len(FakeBrevo.calls), 1)
+        log = email_log_rows("invoice")
+        self.assertEqual(log[-1]["status"], "failed")
+        self.assertEqual(log[-1]["to_email"], "fail@test.local")
+
+    def test_bill_without_email_no_send(self):
+        FakeBrevo.reset()
+        FakeSMTP.instances.clear()
+        before = len(email_log_rows("invoice"))
+        p1, p2 = patch_smtp()
+        # Plain bill, no email field (and no address known for the phone).
+        with patch_brevo(), p1, p2:
+            r = post_bill(self.c, [("P001", 1)], name="Auto No Email", phone="98765 00003")
+        self.assertEqual(r.status_code, 302)
+        loc = r.headers["Location"]
+        orderno = loc.rsplit("/", 1)[-1]
+        self.assertEqual(len(_order_rows(orderno)), 1)
+        self.assertEqual(_stock("P001")[0], 9)
+        h = self.c.get(loc).get_data(as_text=True)
+        self.assertIn("Bill %s ban gaya" % orderno, h)
+        self.assertNotIn("ko email kar diya", h)
+        self.assertNotIn("Email nahi bhej paye", h)
+        self.assertNotIn("Settings mein Brevo", h)
+        self.assertEqual(len(FakeBrevo.calls), 0)
+        self.assertEqual(len(FakeSMTP.instances), 0)
+        self.assertEqual(len(email_log_rows("invoice")), before)
+
+    def test_bill_with_email_no_transport_hint(self):
+        FakeBrevo.reset()
+        FakeSMTP.instances.clear()
+        before = len(email_log_rows("invoice"))
+        p1, p2 = patch_smtp()
+        with patch_brevo(), p1, p2:
+            orderno, loc = self._bill_with_email(
+                "Auto No Transport", "98765 00004", "hint@test.local")
+        self.assertEqual(len(_order_rows(orderno)), 1)
+        self.assertEqual(_stock("P001")[0], 9)
+        h = self.c.get(loc).get_data(as_text=True)
+        self.assertIn("Bill %s ban gaya" % orderno, h)
+        self.assertIn("Settings mein Brevo API key ya SMTP details daalein", h)
+        self.assertEqual(len(FakeBrevo.calls), 0)
+        self.assertEqual(len(FakeSMTP.instances), 0)
+        self.assertEqual(len(email_log_rows("invoice")), before)
+
+    def test_bill_with_email_smtp_only(self):
+        clear_brevo()
+        configure_smtp()
+        FakeBrevo.reset()
+        FakeSMTP.instances.clear()
+        p1, p2 = patch_smtp()
+        with patch_brevo(), p1, p2:
+            orderno, loc = self._bill_with_email(
+                "Auto Smtp", "98765 00005", "smtp@test.local")
+        self.assertEqual(len(_order_rows(orderno)), 1)
+        self.assertEqual(_stock("P001")[0], 9)
+        h = self.c.get(loc).get_data(as_text=True)
+        self.assertIn("Bill %s ban gaya" % orderno, h)
+        self.assertIn("Bill smtp@test.local ko email kar diya", h)
+        self.assertEqual(len(FakeBrevo.calls), 0)
+        self.assertEqual(len(FakeSMTP.instances), 1)
+        sent = FakeSMTP.instances[0].sent
+        self.assertEqual(len(sent), 1)
+        self.assertIn("smtp@test.local", sent[0]["To"])
+        atts = [p for p in sent[0].walk() if p.get_content_disposition() == "attachment"]
+        self.assertEqual(len(atts), 1)
+        self.assertTrue(atts[0].get_filename().endswith(".pdf"))
+        self.assertTrue(atts[0].get_payload(decode=True).startswith(b"%PDF"))
+        log = email_log_rows("invoice")
+        self.assertEqual(log[-1]["status"], "sent")
+        self.assertEqual(log[-1]["to_email"], "smtp@test.local")
 
 
 class BillingInvoiceTests(unittest.TestCase):

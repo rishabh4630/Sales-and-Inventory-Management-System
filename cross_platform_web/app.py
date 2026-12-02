@@ -7395,9 +7395,32 @@ def billing():
         db.commit()
         log_activity(db, "billing", "Bill %s for %s (%d items, %s incl. GST, %s)" % (orderno, c_name, len(lines), _rs(math["total"]), method))
         db.commit()
+        # Auto-email the bill: the same PDF mail as the manual
+        # Email-invoice button (shared _send_invoice_email). The bill,
+        # stock, payment and delivery rows are already committed above,
+        # so a failed send can never block or undo the sale -- it is
+        # only a warning in the flash + a failed row in the email log.
+        to_email = email or _customer_email_by_phone(db, phone)
+        email_note = ""
+        if to_email:
+            if not _email_configured(db):
+                email_note = "Bill email ke liye Settings mein Brevo API key ya SMTP details daalein — email abhi setup nahi hai."
+            else:
+                ok, detail = _send_invoice_email(db, orderno, to_email)
+                if ok:
+                    email_note = "Bill %s ko email kar diya." % to_email
+                elif detail == "pdf":
+                    email_note = "Bill ka PDF nahi ban paya — email nahi bheja gaya."
+                else:
+                    email_note = "Email nahi bhej paye: %s" % detail
         if email_warn:
             flash(email_warn, "error")
-        flash("Bill %s ban gaya. Total %s (%s)." % (orderno, _rs(math["total"]), method))
+        if email_note and email_note.startswith("Email nahi bhej paye"):
+            flash("Bill %s ban gaya. Total %s (%s). %s" % (orderno, _rs(math["total"]), method, email_note), "error")
+        elif email_note:
+            flash("Bill %s ban gaya. Total %s (%s). %s" % (orderno, _rs(math["total"]), method, email_note))
+        else:
+            flash("Bill %s ban gaya. Total %s (%s)." % (orderno, _rs(math["total"]), method))
         return redirect(url_for("invoice_view", orderno=orderno))
     products = db.execute("SELECT p_id, p_name, qty, sprice FROM products ORDER BY p_name").fetchall()
     # Categories for the scan modal's inline quick-add form.
@@ -8095,39 +8118,22 @@ def _invoice_email_form(db, data):
 """.replace("__ORDERNO__", _esc(o["orderno"])).replace("__TO__", to_field)
 
 
-@app.route("/invoice/<orderno>/email", methods=["POST"])
-def invoice_email(orderno):
-    db = get_db()
+def _send_invoice_email(db, orderno, to_email):
+    """Build + send the invoice PDF mail for an order -- the one code
+    path for both the manual Email-invoice button and the automatic
+    mail on Generate Bill. Returns (ok, detail): ok False with detail
+    "pdf" when the PDF engine is unavailable (no send attempted,
+    nothing logged); every attempted send is logged in email_log
+    (sent/failed). Never raises for a send failure."""
     data = _invoice_data(db, orderno)
     if data is None:
-        flash("Order not found.", "error")
-        return redirect(url_for("invoices"))
-    if current_role() == "customer" and not _order_is_mine(data["order"]["phone_no"]):
-        flash("That bill is not yours.", "error")
-        return redirect(url_for("home"))
+        return False, "Order not found."
     o = data["order"]
     m = data["math"]
     shop_name = get_setting(db, "shop_name", "Sales & Inventory")
-    if not _email_configured(db):
-        flash("Email is not set up yet — ask the admin to add the Brevo API key or the SMTP details in Settings first.", "error")
-        return redirect(url_for("invoice_view", orderno=orderno))
-    saved = _customer_email_by_phone(db, o["phone_no"])
-    if current_role() == "customer":
-        # A customer may only mail their own bill to their own stored
-        # address -- never to an address they type in.
-        to_email = saved
-        if not to_email:
-            flash("Add your email on your Profile page first, then email the invoice.", "error")
-            return redirect(url_for("invoice_view", orderno=orderno))
-    else:
-        to_email = request.form.get("email", "").strip() or saved
-        if not _valid_email(to_email):
-            flash("No email address for this customer — type one in the box first.", "error")
-            return redirect(url_for("invoice_view", orderno=orderno))
     pdf = _invoice_pdf_bytes(db, data)
     if pdf is None:
-        flash("PDF engine (WeasyPrint) is not installed on this server — use Print, then Save as PDF.", "error")
-        return redirect(url_for("invoice_view", orderno=orderno))
+        return False, "pdf"
     subject = "Invoice %s — %s" % (data["inv_no"], shop_name)
     upi = get_setting(db, "upi_id")
     html = (
@@ -8154,7 +8160,40 @@ def invoice_email(orderno):
                              html=html, text=text,
                              attachment=("%s.pdf" % data["inv_no"], pdf, "application/pdf"))
     _log_email(db, "invoice", to_email, subject, o["orderno"], "sent" if ok else "failed", detail)
-    if ok:
+    return ok, detail
+
+
+@app.route("/invoice/<orderno>/email", methods=["POST"])
+def invoice_email(orderno):
+    db = get_db()
+    data = _invoice_data(db, orderno)
+    if data is None:
+        flash("Order not found.", "error")
+        return redirect(url_for("invoices"))
+    if current_role() == "customer" and not _order_is_mine(data["order"]["phone_no"]):
+        flash("That bill is not yours.", "error")
+        return redirect(url_for("home"))
+    o = data["order"]
+    if not _email_configured(db):
+        flash("Email is not set up yet — ask the admin to add the Brevo API key or the SMTP details in Settings first.", "error")
+        return redirect(url_for("invoice_view", orderno=orderno))
+    saved = _customer_email_by_phone(db, o["phone_no"])
+    if current_role() == "customer":
+        # A customer may only mail their own bill to their own stored
+        # address -- never to an address they type in.
+        to_email = saved
+        if not to_email:
+            flash("Add your email on your Profile page first, then email the invoice.", "error")
+            return redirect(url_for("invoice_view", orderno=orderno))
+    else:
+        to_email = request.form.get("email", "").strip() or saved
+        if not _valid_email(to_email):
+            flash("No email address for this customer — type one in the box first.", "error")
+            return redirect(url_for("invoice_view", orderno=orderno))
+    ok, detail = _send_invoice_email(db, orderno, to_email)
+    if not ok and detail == "pdf":
+        flash("PDF engine (WeasyPrint) is not installed on this server — use Print, then Save as PDF.", "error")
+    elif ok:
         flash("Invoice emailed to %s." % to_email)
     else:
         flash("Could not email the invoice: %s" % detail, "error")
