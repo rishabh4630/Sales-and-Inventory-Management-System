@@ -137,6 +137,14 @@ def init_db(seed=True):
             doj TEXT,
             basic REAL
         );
+        CREATE TABLE IF NOT EXISTS attendance (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            empid TEXT NOT NULL,
+            att_date TEXT NOT NULL,
+            status TEXT NOT NULL,
+            note TEXT,
+            UNIQUE(empid, att_date)
+        );
         CREATE TABLE IF NOT EXISTS customer_orders (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             orderno TEXT NOT NULL,
@@ -303,14 +311,27 @@ def _migrate(db):
         # mails go, looked up by the order's phone number.
         "customers": [("email", "TEXT")],
         # Employee fields (Dec 2026): email + shift timing + profile
-        # photo (photo stores the /static/emp_photos/<empid>.<ext> URL).
-        "employees": [("email", "TEXT"), ("shift", "TEXT"), ("photo", "TEXT")],
+        # photo (photo stores the /static/emp_photos/<empid>.<ext> URL)
+        # + Aadhar card (aadhar stores the /static/emp_aadhar/<empid>.<ext>
+        # URL). The Aadhar image is an ID document: it is NOT served from
+        # the public static route -- see _require_login (which excludes
+        # /static/emp_aadhar/) and the /employees/aadhar/<empid> route.
+        "employees": [("email", "TEXT"), ("shift", "TEXT"), ("photo", "TEXT"), ("aadhar", "TEXT")],
     }
     for tbl, additions in wanted.items():
         have = cols.get(tbl, set())
         for col, ddl in additions:
             if col not in have:
                 db.execute("ALTER TABLE %s ADD COLUMN %s %s" % (tbl, col, ddl))
+    # Attendance (Dec 2026): one row per employee per day. CREATE TABLE
+    # IF NOT EXISTS is idempotent, so old databases gain the table here
+    # (init_db's script above does the same for fresh ones).
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS attendance ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, empid TEXT NOT NULL, "
+        "att_date TEXT NOT NULL, status TEXT NOT NULL, note TEXT, "
+        "UNIQUE(empid, att_date))"
+    )
     # Billing (POS): one bill = one orderno shared by one row per product,
     # so orderno can no longer be the PRIMARY KEY. Old databases have
     # orderno TEXT PRIMARY KEY and no id column -- rebuild the table once
@@ -1852,7 +1873,10 @@ def _require_login():
     path = request.path
     if (
         path in ("/login", "/register", "/logout")
-        or path.startswith("/static/")
+        # Static files are public -- EXCEPT the Aadhar folder: Aadhar
+        # cards are ID documents and must only reach logged-in
+        # admin/shopkeeper users, via /employees/aadhar/<empid>.
+        or (path.startswith("/static/") and not path.startswith("/static/emp_aadhar/"))
         or path in ("/manifest.json", "/sw.js", "/icon-192.png", "/icon-512.png")
         or path.startswith("/lang/")
     ):
@@ -1895,7 +1919,7 @@ I18N = {
         "invoices": "Invoices", "returns": "Returns & Refunds", "products": "Products",
         "categories": "Categories", "stock_alerts": "Stock Alerts", "stock_audit": "Stock Audit", "reorder": "Reorder List", "scan_add": "Scan & Add", "all_orders": "All Orders", "my_orders": "My Orders",
         "deliveries": "Deliveries", "customers": "Customers", "suppliers": "Suppliers",
-        "employees": "Employees", "purchase": "Purchase", "supplier_orders": "Supplier Orders",
+        "employees": "Employees", "attendance": "Attendance", "purchase": "Purchase", "supplier_orders": "Supplier Orders",
         "shop_expenses": "Shop Expenses", "reports": "Reports & Analytics",
         "notifications": "Notifications", "user_management": "User Management",
         "profile": "Profile", "database_backup": "Database Backup", "settings": "Settings",
@@ -1914,7 +1938,7 @@ I18N = {
         "invoices": "\u092c\u093f\u0932", "returns": "\u0935\u093e\u092a\u0938\u0940 \u0914\u0930 \u0930\u093f\u092b\u0902\u0921", "products": "\u0909\u0924\u094d\u092a\u093e\u0926",
         "categories": "\u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901", "stock_alerts": "\u0938\u094d\u091f\u0949\u0915 \u091a\u0947\u0924\u093e\u0935\u0928\u0940", "stock_audit": "\u0938\u094d\u091f\u0949\u0915 \u0911\u0921\u093f\u091f", "reorder": "\u092b\u093f\u0930 \u0938\u0947 \u092e\u0901\u0917\u093e\u090f\u0901", "scan_add": "\u0938\u094d\u0915\u0948\u0928 \u0914\u0930 \u091c\u094b\u0921\u093c\u0947\u0902", "all_orders": "\u0938\u092d\u0940 \u0911\u0930\u094d\u0921\u0930", "my_orders": "मेरे ऑर्डर",
         "deliveries": "\u0921\u093f\u0932\u0940\u0935\u0930\u0940", "customers": "\u0917\u094d\u0930\u093e\u0939\u0915", "suppliers": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e",
-        "employees": "\u0915\u0930\u094d\u092e\u091a\u093e\u0930\u0940", "purchase": "\u0916\u0930\u0940\u0926", "supplier_orders": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e \u0911\u0930\u094d\u0921\u0930",
+        "employees": "\u0915\u0930\u094d\u092e\u091a\u093e\u0930\u0940", "attendance": "\u0909\u092a\u0938\u094d\u0925\u093f\u0924\u093f", "purchase": "\u0916\u0930\u0940\u0926", "supplier_orders": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e \u0911\u0930\u094d\u0921\u0930",
         "shop_expenses": "\u0926\u0941\u0915\u093e\u0928 \u0915\u0947 \u0916\u0930\u094d\u091a", "reports": "\u0930\u093f\u092a\u094b\u0930\u094d\u091f \u0914\u0930 \u0935\u093f\u0936\u094d\u0932\u0947\u0937\u0923",
         "notifications": "\u0938\u0942\u091a\u0928\u093e\u090f\u0901", "user_management": "\u0909\u092a\u092f\u094b\u0917\u0915\u0930\u094d\u0924\u093e \u092a\u094d\u0930\u092c\u0902\u0927\u0928",
         "profile": "\u092a\u094d\u0930\u094b\u092b\u093c\u093e\u0907\u0932", "database_backup": "\u0921\u0947\u091f\u093e\u092c\u0947\u0938 \u092c\u0948\u0915\u0905\u092a", "settings": "\u0938\u0947\u091f\u093f\u0902\u0917\u094d\u0938",
@@ -2341,6 +2365,13 @@ _BODY_HI = {
     "<th class='num'>System</th>": "<th class='num'>\u0938\u093f\u0938\u094d\u091f\u092e</th>",
     "<th class='num'>Difference</th>": "<th class='num'>\u0905\u0902\u0924\u0930</th>",
     "Counts are compared with the system stock shown; differences are applied only when you press Apply.": "\u0917\u093f\u0928\u0924\u0940 \u0915\u0940 \u0924\u0941\u0932\u0928\u093e \u0926\u093f\u0916\u093e\u090f \u0917\u090f \u0938\u093f\u0938\u094d\u091f\u092e \u0938\u094d\u091f\u0949\u0915 \u0938\u0947 \u0939\u094b\u0924\u0940 \u0939\u0948; \u0905\u0902\u0924\u0930 \u0938\u093f\u0930\u094d\u092b \u0924\u092d\u0940 \u0932\u093e\u0917\u0942 \u0939\u094b\u0924\u093e \u0939\u0948 \u091c\u092c \u0906\u092a Apply \u0926\u092c\u093e\u0924\u0947 \u0939\u0948\u0902\u0964",
+    # --- attendance reminder ---
+    "Aaj ki attendance abhi nahi lagi &mdash; abhi mark karo": "\u0906\u091c \u0915\u0940 \u0909\u092a\u0938\u094d\u0925\u093f\u0924\u093f \u0905\u092d\u0940 \u0928\u0939\u0940\u0902 \u0932\u0917\u0940 &mdash; \u0905\u092d\u0940 \u092e\u093e\u0930\u094d\u0915 \u0915\u0930\u094b",
+    ">Attendance mark karo</a>": ">\u0909\u092a\u0938\u094d\u0925\u093f\u0924\u093f \u092e\u093e\u0930\u094d\u0915 \u0915\u0930\u094b</a>",
+    "<h3>Attendance Reminder</h3>": "<h3>\u0909\u092a\u0938\u094d\u0925\u093f\u0924\u093f \u0930\u093f\u092e\u093e\u0907\u0902\u0921\u0930</h3>",
+    "Show an alert until today's attendance is marked": "\u0906\u091c \u0915\u0940 \u0909\u092a\u0938\u094d\u0925\u093f\u0924\u093f \u092e\u093e\u0930\u094d\u0915 \u0939\u094b\u0928\u0947 \u0924\u0915 \u0905\u0932\u0930\u094d\u091f \u0926\u093f\u0916\u093e\u0913",
+    "When ON, a red alert shows on the Dashboard and on this page until every employee is marked for today.": "\u091a\u093e\u0932\u0942 \u0939\u094b\u0928\u0947 \u092a\u0930, \u091c\u092c \u0924\u0915 \u0906\u091c \u0938\u092d\u0940 \u0915\u0930\u094d\u092e\u091a\u093e\u0930\u093f\u092f\u094b\u0902 \u0915\u0940 \u0909\u092a\u0938\u094d\u0925\u093f\u0924\u093f \u0928\u0939\u0940\u0902 \u0932\u0917 \u091c\u093e\u0924\u0940, Dashboard \u0914\u0930 \u0907\u0938 \u092a\u0947\u091c \u092a\u0930 \u0932\u093e\u0932 \u0905\u0932\u0930\u094d\u091f \u0926\u093f\u0916\u0947\u0917\u093e\u0964",
+    ">Save Reminder</button>": ">\u0930\u093f\u092e\u093e\u0907\u0902\u0921\u0930 \u0938\u0947\u0935 \u0915\u0930\u094b</button>",
 }
 
 
@@ -2543,6 +2574,10 @@ label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-soft
 label input { margin-top: 6px; width: 100%; }
 .flash { padding: 12px 14px; border-radius: 12px; font-size: 14px; margin-bottom: 16px; background: #eff6ff; color: #1e40af; border: 1px solid #dbeafe; border-left: 4px solid var(--brand-1); }
 .flash.error { background: #fef2f2; color: #991b1b; border-color: #fee2e2; border-left-color: #dc2626; }
+.att-banner { padding: 12px 14px; border-radius: 12px; font-size: 15px; font-weight: 600; margin-bottom: 16px; background: #fef2f2; color: #991b1b; border: 1px solid #fee2e2; border-left: 4px solid #dc2626; }
+.att-banner a { color: #991b1b; text-decoration: underline; }
+[data-theme="dark"] .att-banner { background: #450a0a; border-color: #7f1d1d; color: #fecaca; }
+[data-theme="dark"] .att-banner a { color: #fecaca; }
 .low { color: #dc2626; font-weight: 700; }
 .audit-hit td { background: #fef9c3; }
 .muted { color: var(--muted); font-size: 13px; }
@@ -3229,7 +3264,8 @@ table tbody tr:hover td { background: rgba(99, 102, 241, .06); }
     {% if user_role != 'customer' %}<h3>{{ t('sec_people') }}</h3>
     <a href="/customers" class="{{ 'active' if active=='customers' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M15.5 3.1a4 4 0 0 1 0 7.8"/></svg>{{ t('customers') }}</a>
     <a href="/suppliers" class="{{ 'active' if active=='suppliers' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>{{ t('suppliers') }}</a>
-    <a href="/employees" class="{{ 'active' if active=='employees' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M15.5 3.1a4 4 0 0 1 0 7.8"/></svg>{{ t('employees') }}</a>{% endif %}
+    <a href="/employees" class="{{ 'active' if active=='employees' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M15.5 3.1a4 4 0 0 1 0 7.8"/></svg>{{ t('employees') }}</a>
+    <a href="/attendance" class="{{ 'active' if active=='attendance' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></svg>{{ t('attendance') }}</a>{% endif %}
     {% if user_role != 'customer' %}<h3>{{ t('sec_purchases') }}</h3>
     <a href="/purchase" class="{{ 'active' if active=='purchase' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1.6"/><circle cx="19" cy="21" r="1.6"/><path d="M2.5 3h2l2.6 12.5a2 2 0 0 0 2 1.5h8.8a2 2 0 0 0 2-1.6L21.5 7H6"/></svg>{{ t('purchase') }}</a>
     <a href="/supplier-orders" class="{{ 'active' if active=='supplier_orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>{{ t('supplier_orders') }}</a>
@@ -4791,6 +4827,9 @@ document.addEventListener('DOMContentLoaded', function () {
     for token, icon in icons.items():
         body = body.replace(token, icon)
     body = body.replace("__HERO_NAME__", _esc((current_user() or {"name": "there"})["name"]))
+    # Attendance reminder (staff only -- customers return early via
+    # _customer_home above): red alert until today is fully marked.
+    body = _attendance_reminder_banner(db) + body
     return page("Dashboard", body, active="dashboard")
 
 
@@ -6998,28 +7037,52 @@ def employees():
             return redirect(url_for("employees"))
         shift = request.form.get("shift", "").strip() or None
         empid = _next_id(db, "employees", "empid", "E", 2)
-        # Profile photo (optional): JPG/PNG only, max 2 MB, stored under
-        # static/emp_photos/<empid>.<ext> and served by Flask's static
-        # route. Invalid file -> nothing is saved.
-        photo_url = None
-        photo = request.files.get("photo")
-        if photo is not None and (photo.filename or "").strip():
-            ext = photo.filename.rsplit(".", 1)[-1].lower() if "." in photo.filename else ""
+        # Profile photo + Aadhar card (both optional): JPG/PNG only, max
+        # 2 MB each. Validate BOTH files before writing either, so a bad
+        # second file cannot orphan the first on disk. Photos go under
+        # static/emp_photos/<empid>.<ext> (public static route); Aadhar
+        # cards go under static/emp_aadhar/<empid>.<ext> but are NEVER
+        # served from the static route -- see _require_login and the
+        # /employees/aadhar/<empid> route below. Invalid file -> the
+        # employee is not saved at all.
+        def _read_upload(field, label):
+            f = request.files.get(field)
+            if f is None or not (f.filename or "").strip():
+                return None, None
+            ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
             if ext not in ("jpg", "jpeg", "png"):
-                flash("Profile photo must be a JPG or PNG image.", "error")
-                return redirect(url_for("employees"))
-            data = photo.read()
+                flash("%s must be a JPG or PNG image." % label, "error")
+                return False, None
+            data = f.read()
             if len(data) > 2 * 1024 * 1024:
-                flash("Profile photo must be under 2 MB.", "error")
-                return redirect(url_for("employees"))
+                flash("%s must be under 2 MB." % label, "error")
+                return False, None
+            return (ext, data), None
+
+        photo_data, _ = _read_upload("photo", "Profile photo")
+        if photo_data is False:
+            return redirect(url_for("employees"))
+        aadhar_data, _ = _read_upload("aadhar", "Aadhar card")
+        if aadhar_data is False:
+            return redirect(url_for("employees"))
+        photo_url = None
+        if photo_data:
             photo_dir = os.path.join(app.static_folder, "emp_photos")
             os.makedirs(photo_dir, exist_ok=True)
-            fname = "%s.%s" % (empid, ext)
+            fname = "%s.%s" % (empid, photo_data[0])
             with open(os.path.join(photo_dir, fname), "wb") as fh:
-                fh.write(data)
+                fh.write(photo_data[1])
             photo_url = "/static/emp_photos/" + fname
+        aadhar_url = None
+        if aadhar_data:
+            aadhar_dir = os.path.join(app.static_folder, "emp_aadhar")
+            os.makedirs(aadhar_dir, exist_ok=True)
+            fname = "%s.%s" % (empid, aadhar_data[0])
+            with open(os.path.join(aadhar_dir, fname), "wb") as fh:
+                fh.write(aadhar_data[1])
+            aadhar_url = "/static/emp_aadhar/" + fname
         db.execute(
-            "INSERT INTO employees (empid, ename, eadd, pno, doj, basic, email, shift, photo) VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO employees (empid, ename, eadd, pno, doj, basic, email, shift, photo, aadhar) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (
                 empid,
                 ename,
@@ -7030,6 +7093,7 @@ def employees():
                 email,
                 shift,
                 photo_url,
+                aadhar_url,
             ),
         )
         db.commit()
@@ -7039,7 +7103,7 @@ def employees():
         return redirect(url_for("employees"))
     rows = db.execute("SELECT * FROM employees ORDER BY empid").fetchall()
     body_rows = "".join(
-        "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
+        "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
         "<td><form method='post' action='/employees/delete/%s' style='display:inline'>"
         "<button type='submit' class='btn-small btn-danger' onclick=\"return confirm('Delete this employee?')\">Delete</button>"
         "</form></td></tr>"
@@ -7053,6 +7117,7 @@ def employees():
             _fmt_date(r["doj"]),
             _esc(r["shift"] or "-"),
             _rs(r["basic"]) if r["basic"] else "-",
+            ('<a href="/employees/aadhar/%s" target="_blank"><img src="/employees/aadhar/%s" alt="Aadhar" style="width:48px;height:48px;object-fit:cover;border-radius:6px"></a>' % (_esc(r["empid"]), _esc(r["empid"]))) if r["aadhar"] else "-",
             _esc(r["empid"]),
         )
         for r in rows
@@ -7070,10 +7135,11 @@ def employees():
     <div class="field"><label>Email Address</label><input name="email" type="email" placeholder="e.g. amit@shop.com"></div>
     <div class="field"><label>Shift Timing</label><input name="shift" placeholder="e.g. 9 AM – 6 PM"></div>
     <div class="field"><label>Profile Photo</label><input name="photo" type="file" accept=".jpg,.jpeg,.png"></div>
+    <div class="field"><label>Aadhar Card</label><input name="aadhar" type="file" accept=".jpg,.jpeg,.png"></div>
   </div><button type="submit">Add Employee</button></form>
 </div>
-<div class="panel"><table><tr><th>ID</th><th>Photo</th><th>Name</th><th>Email</th><th>Phone</th><th>Address</th><th>Joined</th><th>Shift</th><th>Basic</th><th></th></tr>%s</table></div>
-""" % (body_rows if body_rows else "<tr><td colspan='10' class='muted'>No employees yet.</td></tr>")
+<div class="panel"><table><tr><th>ID</th><th>Photo</th><th>Name</th><th>Email</th><th>Phone</th><th>Address</th><th>Joined</th><th>Shift</th><th>Basic</th><th>Aadhar</th><th></th></tr>%s</table></div>
+""" % (body_rows if body_rows else "<tr><td colspan='11' class='muted'>No employees yet.</td></tr>")
     return page("Employees", body, active="employees")
 
 
@@ -7083,11 +7149,12 @@ def delete_employee(empid):
         flash("Only an admin can delete records.", "error")
         return redirect(url_for("employees"))
     db = get_db()
-    row = db.execute("SELECT ename, photo FROM employees WHERE empid=?", (empid,)).fetchone()
+    row = db.execute("SELECT ename, photo, aadhar FROM employees WHERE empid=?", (empid,)).fetchone()
     db.execute("DELETE FROM employees WHERE empid=?", (empid,))
+    db.execute("DELETE FROM attendance WHERE empid=?", (empid,))
     db.commit()
-    # Best effort: remove the employee's photo file too. Never fail the
-    # delete if the file is already gone.
+    # Best effort: remove the employee's photo and Aadhar files too.
+    # Never fail the delete if a file is already gone.
     if row and row["photo"]:
         try:
             _photo_path = os.path.join(app.static_folder, "emp_photos", os.path.basename(row["photo"]))
@@ -7095,10 +7162,280 @@ def delete_employee(empid):
                 os.remove(_photo_path)
         except OSError:
             pass
+    if row and row["aadhar"]:
+        try:
+            _aadhar_path = os.path.join(app.static_folder, "emp_aadhar", os.path.basename(row["aadhar"]))
+            if os.path.isfile(_aadhar_path):
+                os.remove(_aadhar_path)
+        except OSError:
+            pass
     log_activity(db, "delete", "Deleted employee %s (%s)" % (empid, row["ename"] if row else "?"))
     db.commit()
     flash("Employee deleted.")
     return redirect(url_for("employees"))
+
+
+@app.route("/employees/aadhar/<empid>")
+def employee_aadhar(empid):
+    """Stream one employee's Aadhar card image, staff/admin only.
+
+    An Aadhar card is a government ID document, so it is never served
+    from the public static route: _require_login excludes
+    /static/emp_aadhar/ from the anonymous static allow-list, and this
+    route checks the login itself. Customers and anonymous users are
+    turned away; the file path is built from the stored value's
+    basename only, so a crafted value cannot escape the folder.
+    """
+    user = current_user()
+    if user is None:
+        return redirect(url_for("login"))
+    if user["role"] == "customer":
+        flash("That page is not available for your account.", "error")
+        return redirect(url_for("home"))
+    db = get_db()
+    row = db.execute("SELECT aadhar FROM employees WHERE empid=?", (empid,)).fetchone()
+    if row is None or not row["aadhar"]:
+        return ("Not found.", 404)
+    aadhar_dir = os.path.join(app.static_folder, "emp_aadhar")
+    path = os.path.join(aadhar_dir, os.path.basename(row["aadhar"]))
+    if os.path.commonpath([os.path.realpath(path), os.path.realpath(aadhar_dir)]) != os.path.realpath(aadhar_dir):
+        return ("Not found.", 404)
+    if not os.path.isfile(path):
+        return ("Not found.", 404)
+    ext = path.rsplit(".", 1)[-1].lower() if "." in path else ""
+    mimetype = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png"}.get(ext)
+    if mimetype is None:
+        return ("Not found.", 404)
+    return send_file(path, mimetype=mimetype)
+
+
+# ---------------------------------------------------------------------------
+# Routes - Employee Attendance (one row per employee per day)
+# ---------------------------------------------------------------------------
+ATT_STATUSES = ("Present", "Absent", "Half Day", "Leave")
+
+
+def _parse_att_date(raw):
+    """A YYYY-MM-DD date, or None when unparseable."""
+    try:
+        return date.fromisoformat((raw or "").strip())
+    except ValueError:
+        return None
+
+
+def _month_bounds(ym):
+    """(first_day, last_day) dates for a YYYY-MM month, or None."""
+    try:
+        y_s, m_s = (ym or "").strip().split("-", 1)
+        first = date(int(y_s), int(m_s), 1)
+    except (ValueError, AttributeError):
+        return None
+    if first.month == 12:
+        nxt = date(first.year + 1, 1, 1)
+    else:
+        nxt = date(first.year, first.month + 1, 1)
+    return first, nxt - timedelta(days=1)
+
+
+def _attendance_reminder_on(db):
+    """True when the attendance-reminder setting is switched on (default OFF)."""
+    return get_setting(db, "attendance_reminder", "0") == "1"
+
+
+def _attendance_reminder_banner(db):
+    """Prominent alert HTML when the reminder is ON and today's attendance
+    is not fully marked; '' otherwise. Staff only -- customers never
+    reach this: home() calls it past the customer early-return and
+    /attendance is blocked for customers by the login guard."""
+    if current_role() == "customer":
+        return ""
+    if not _attendance_reminder_on(db):
+        return ""
+    n_emp = db.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
+    if not n_emp:
+        return ""
+    today = date.today().isoformat()
+    n_marked = db.execute(
+        "SELECT COUNT(DISTINCT empid) FROM attendance WHERE att_date=?", (today,)
+    ).fetchone()[0]
+    if n_marked >= n_emp:
+        return ""
+    return (
+        '<div class="att-banner" role="alert">'
+        "Aaj ki attendance abhi nahi lagi &mdash; abhi mark karo "
+        '<a href="/attendance">Attendance mark karo</a></div>'
+    )
+
+
+@app.route("/attendance", methods=["GET", "POST"])
+def attendance():
+    db = get_db()
+    if request.method == "POST":
+        if request.form.get("form_kind", "") == "reminder":
+            # Reminder toggle (no JavaScript): a checked box posts "1",
+            # an unchecked box posts nothing at all.
+            on = request.form.get("reminder", "") == "1"
+            set_setting(db, "attendance_reminder", "1" if on else "0")
+            db.commit()
+            flash(
+                "Attendance reminder turned on."
+                if on
+                else "Attendance reminder turned off."
+            )
+            att_q = _parse_att_date(request.form.get("att_date", ""))
+            month_q = (request.form.get("month", "") or "").strip()
+            return redirect(
+                url_for(
+                    "attendance",
+                    att_date=att_q.isoformat() if att_q else None,
+                    month=month_q or None,
+                )
+            )
+        att = _parse_att_date(request.form.get("att_date", ""))
+        if att is None:
+            flash("Pick a valid date for attendance.", "error")
+            return redirect(url_for("attendance"))
+        if att > date.today():
+            flash("Attendance cannot be marked for a future date.", "error")
+            return redirect(url_for("attendance", att_date=att.isoformat()))
+        # Validate every submitted status before writing anything, so a
+        # bad value never half-saves the day.
+        rows = []
+        for key, val in request.form.items():
+            if not key.startswith("status_"):
+                continue
+            empid = key[len("status_"):]
+            status = (val or "").strip()
+            if status not in ATT_STATUSES:
+                flash("Invalid attendance status for %s." % empid, "error")
+                return redirect(url_for("attendance", att_date=att.isoformat()))
+            note = (request.form.get("note_" + empid, "") or "").strip() or None
+            rows.append((empid, att.isoformat(), status, note))
+        if not rows:
+            flash("Select a status for at least one employee.", "error")
+            return redirect(url_for("attendance", att_date=att.isoformat()))
+        # Posted ids are not trusted: only employees that exist are marked.
+        known = {r["empid"] for r in db.execute("SELECT empid FROM employees").fetchall()}
+        rows = [r for r in rows if r[0] in known]
+        for empid, att_date, status, note in rows:
+            db.execute(
+                "INSERT INTO attendance (empid, att_date, status, note) VALUES (?,?,?,?) "
+                "ON CONFLICT(empid, att_date) DO UPDATE SET status=excluded.status, note=excluded.note",
+                (empid, att_date, status, note),
+            )
+        db.commit()
+        log_activity(db, "attendance", "Marked attendance for %d employee(s) on %s" % (len(rows), att.isoformat()))
+        db.commit()
+        flash("Attendance saved for %d employee(s) on %s." % (len(rows), _fmt_date(att.isoformat())))
+        return redirect(url_for("attendance", att_date=att.isoformat()))
+    # GET: marking day + summary month (both default to today / this month).
+    att = _parse_att_date(request.args.get("att_date", "")) or date.today()
+    if att > date.today():
+        att = date.today()
+    bounds = _month_bounds(request.args.get("month", ""))
+    if bounds is None:
+        today = date.today()
+        bounds = _month_bounds("%04d-%02d" % (today.year, today.month))
+    month_first, month_last = bounds
+    month_val = "%04d-%02d" % (month_first.year, month_first.month)
+    employees = db.execute("SELECT * FROM employees ORDER BY empid").fetchall()
+    marks = {
+        r["empid"]: r
+        for r in db.execute(
+            "SELECT * FROM attendance WHERE att_date=?", (att.isoformat(),)
+        ).fetchall()
+    }
+    mark_rows = ""
+    for e in employees:
+        m = marks.get(e["empid"])
+        radios = "".join(
+            '<label style="white-space:nowrap"><input type="radio" name="status_%s" value="%s"%s> %s</label>'
+            % (
+                _esc(e["empid"]),
+                st,
+                " checked" if m and m["status"] == st else "",
+                st,
+            )
+            for st in ATT_STATUSES
+        )
+        mark_rows += (
+            "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
+            "<td><input name=\"note_%s\" value=\"%s\" placeholder=\"Optional\" style=\"width:180px\"></td></tr>"
+            % (
+                ('<img src="%s" alt="" style="width:48px;height:48px;object-fit:cover;border-radius:6px">' % _esc(e["photo"])) if e["photo"] else "-",
+                _esc(e["empid"]),
+                _esc(e["ename"]),
+                _esc(e["shift"] or "-"),
+                radios,
+                _esc(e["empid"]),
+                _esc(m["note"] or "") if m else "",
+            )
+        )
+    # Monthly summary: one row per employee, zeros when nothing marked.
+    counts = {}
+    for r in db.execute(
+        "SELECT empid, status, COUNT(*) AS n FROM attendance "
+        "WHERE att_date >= ? AND att_date <= ? GROUP BY empid, status",
+        (month_first.isoformat(), month_last.isoformat()),
+    ).fetchall():
+        counts.setdefault(r["empid"], {})[r["status"]] = r["n"]
+    sum_rows = ""
+    for e in employees:
+        c = counts.get(e["empid"], {})
+        p = c.get("Present", 0)
+        a = c.get("Absent", 0)
+        h = c.get("Half Day", 0)
+        lv = c.get("Leave", 0)
+        sum_rows += (
+            "<tr><td>%s</td><td>%s</td><td class='num'>%d</td><td class='num'>%d</td>"
+            "<td class='num'>%d</td><td class='num'>%d</td><td class='num'>%d</td></tr>"
+            % (_esc(e["empid"]), _esc(e["ename"]), p, a, h, lv, p + a + h + lv)
+        )
+    # Reminder toggle (plain form post, no JavaScript): when ON, a red
+    # alert shows on the Dashboard and here until today is fully marked.
+    reminder_panel = (
+        '<div class="panel"><h3>Attendance Reminder</h3>'
+        '<form method="post" action="/attendance">'
+        '<input type="hidden" name="form_kind" value="reminder">'
+        '<input type="hidden" name="att_date" value="%s">'
+        '<input type="hidden" name="month" value="%s">'
+        '<label><input type="checkbox" name="reminder" value="1"%s> '
+        "Show an alert until today's attendance is marked</label> "
+        '<button type="submit" class="btn-small">Save Reminder</button></form>'
+        '<p class="hint">When ON, a red alert shows on the Dashboard and on this page '
+        "until every employee is marked for today.</p></div>"
+        % (
+            _esc(att.isoformat()),
+            _esc(month_val),
+            " checked" if _attendance_reminder_on(db) else "",
+        )
+    )
+    body = """
+<h2>Attendance</h2>
+<p class="hint">Mark who came to work &mdash; one entry per employee per day. Re-marking a day updates it, never duplicates it.</p>
+__REMINDER__
+<div class="panel"><h3>Mark Attendance</h3>
+  <form method="get" action="/attendance" style="margin-bottom:10px"><input type="hidden" name="month" value="__MONTH__"><label>Date <input type="date" name="att_date" value="__ATT_DATE__"></label> <button type="submit" class="btn-small">Show</button></form>
+  __MARK__
+</div>
+<div class="panel"><h3>Monthly Summary &mdash; __MONTH_LABEL__</h3>
+  <form method="get" action="/attendance" style="margin-bottom:10px"><input type="hidden" name="att_date" value="__ATT_DATE__"><label>Month <input type="month" name="month" value="__MONTH__"></label> <button type="submit" class="btn-small">Show</button></form>
+  __SUMMARY__
+</div>
+""" .replace("__ATT_DATE__", att.isoformat()).replace("__MONTH__", month_val) \
+        .replace("__MONTH_LABEL__", month_first.strftime("%B %Y")) \
+        .replace("__MARK__", (
+            '<form method="post" action="/attendance"><input type="hidden" name="att_date" value="%s">'
+            '<table><tr><th>Photo</th><th>ID</th><th>Name</th><th>Shift</th><th>Status</th><th>Note</th></tr>%s</table>'
+            '<p style="margin-top:10px"><button type="submit">Save Attendance</button></p></form>'
+            % (_esc(att.isoformat()), mark_rows)
+        ) if employees else "<p class='muted'>No employees yet.</p>") \
+        .replace("__SUMMARY__", (
+            "<table><tr><th>ID</th><th>Name</th><th class='num'>Present</th><th class='num'>Absent</th>"
+            "<th class='num'>Half Day</th><th class='num'>Leave</th><th class='num'>Total Marked</th></tr>%s</table>" % sum_rows
+        ) if employees else "<p class='muted'>No employees yet.</p>") \
+        .replace("__REMINDER__", reminder_panel)
+    return page("Attendance", _attendance_reminder_banner(db) + body, active="attendance")
 
 
 # ---------------------------------------------------------------------------

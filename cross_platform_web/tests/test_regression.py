@@ -90,7 +90,7 @@ def first_orderno():
 class RouteInventoryTests(unittest.TestCase):
     def test_route_count_61(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 80)
+        self.assertEqual(len(rules), 82)
 
     def test_no_duplicate_rules(self):
         seen = set()
@@ -102,8 +102,8 @@ class RouteInventoryTests(unittest.TestCase):
     def test_expected_endpoints_present(self):
         eps = {r.endpoint for r in appmod.app.url_map.iter_rules()}
         for ep in [
-            "home", "products", "categories", "suppliers", "employees",
-            "orders", "supplier_orders", "purchase", "deliveries", "search",
+            "home", "products", "categories", "suppliers", "employees", "attendance",
+            "employee_aadhar", "orders", "supplier_orders", "purchase", "deliveries", "search",
             "invoices", "invoice_view",
             "invoice_pdf", "reports", "gst_report", "customers", "backup",
             "activity", "notifications", "stock_history", "users",

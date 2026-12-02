@@ -279,9 +279,9 @@ class QuickAddModalTests(unittest.TestCase):
 
     def test_route_count_61(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 80)
+        self.assertEqual(len(rules), 82)
         decorators = len([r for r in rules])
-        self.assertEqual(decorators, 80)
+        self.assertEqual(decorators, 82)
 
     def test_no_duplicate_rules(self):
         seen = set()

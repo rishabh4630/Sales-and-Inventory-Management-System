@@ -286,7 +286,7 @@ def last_payload():
 class BillingRouteTests(unittest.TestCase):
     def test_route_inventory_has_billing(self):
         rules = [str(r) for r in appmod.app.url_map.iter_rules()]
-        self.assertEqual(len(rules), 80, "80 url_map rules expected")
+        self.assertEqual(len(rules), 82, "82 url_map rules expected")
         self.assertIn("/billing", rules)
         endpoints = {r.endpoint for r in appmod.app.url_map.iter_rules()}
         self.assertIn("billing", endpoints)
