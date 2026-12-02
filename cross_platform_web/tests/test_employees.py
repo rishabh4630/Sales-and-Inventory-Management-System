@@ -105,7 +105,14 @@ class EmployeeFieldsTests(unittest.TestCase):
             "shift": "9 AM - 6 PM",
         }
         data.update(over)
-        return self.c.post("/employees", data=data, follow_redirects=True)
+        # Aadhar card is mandatory: every _add submit carries a valid
+        # one unless the caller says otherwise.
+        if "aadhar" not in data:
+            data["aadhar"] = (io.BytesIO(PNG_1X1), "aadhar.png")
+        return self.c.post(
+            "/employees", data=data,
+            content_type="multipart/form-data", follow_redirects=True,
+        )
 
     def test_add_employee_with_email_and_shift(self):
         r = self._add()
@@ -127,7 +134,7 @@ class EmployeeFieldsTests(unittest.TestCase):
     def test_invalid_email_rejected(self):
         r = self._add(email="not-an-email")
         self.assertEqual(r.status_code, 200)
-        self.assertIn("That email address looks invalid.", r.get_data(as_text=True))
+        self.assertIn("Email address galat hai.", r.get_data(as_text=True))
         db = _db()
         n = db.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
         db.close()
@@ -153,6 +160,7 @@ class EmployeeFieldsTests(unittest.TestCase):
                 "email": "amit@shop.com",
                 "shift": "9 AM - 6 PM",
                 "photo": (io.BytesIO(PNG_1X1), "face.png"),
+                "aadhar": (io.BytesIO(PNG_1X1), "aadhar.png"),
             },
             content_type="multipart/form-data",
             follow_redirects=True,
@@ -174,6 +182,8 @@ class EmployeeFieldsTests(unittest.TestCase):
             "/employees",
             data={
                 "ename": "Amit Kumar",
+                "pno": "98765 43210",
+                "doj": "2026-01-15",
                 "basic": "18000",
                 "photo": (io.BytesIO(b"GIF89a"), "face.gif"),
             },
@@ -193,6 +203,8 @@ class EmployeeFieldsTests(unittest.TestCase):
             "/employees",
             data={
                 "ename": "Amit Kumar",
+                "pno": "98765 43210",
+                "doj": "2026-01-15",
                 "basic": "18000",
                 "photo": (io.BytesIO(big), "face.png"),
             },
@@ -211,8 +223,11 @@ class EmployeeFieldsTests(unittest.TestCase):
             "/employees",
             data={
                 "ename": "Amit Kumar",
+                "pno": "98765 43210",
+                "doj": "2026-01-15",
                 "basic": "18000",
                 "photo": (io.BytesIO(PNG_1X1), "face.png"),
+                "aadhar": (io.BytesIO(PNG_1X1), "aadhar.png"),
             },
             content_type="multipart/form-data",
             follow_redirects=True,
@@ -284,6 +299,8 @@ class AadharTests(unittest.TestCase):
             "/employees",
             data={
                 "ename": "Amit Kumar",
+                "pno": "98765 43210",
+                "doj": "2026-01-15",
                 "basic": "18000",
                 "photo": (io.BytesIO(PNG_1X1), "face.png"),
                 "aadhar": (io.BytesIO(PNG_1X1), "aadhar.png"),
@@ -357,6 +374,8 @@ class AadharTests(unittest.TestCase):
             "/employees",
             data={
                 "ename": "Amit Kumar",
+                "pno": "98765 43210",
+                "doj": "2026-01-15",
                 "basic": "18000",
                 "photo": (io.BytesIO(PNG_1X1), "face.png"),
                 "aadhar": (io.BytesIO(b"GIF89a"), "card.gif"),
@@ -372,19 +391,24 @@ class AadharTests(unittest.TestCase):
         self.assertEqual(n, 0)
         self.assertFalse(os.path.exists(os.path.join(WORK, "static", "emp_photos", "E01.png")))
 
-    def test_employee_without_aadhar_saves(self):
+    def test_employee_without_aadhar_rejected(self):
+        # Aadhar card is MANDATORY: a valid form with everything
+        # except the Aadhar file is not saved, and the alert names it.
         r = self._add_with_aadhar(aadhar=None)
         self.assertEqual(r.status_code, 200)
+        self.assertIn("Aadhar card upload karna zaroori hai.", r.get_data(as_text=True))
         db = _db()
-        row = db.execute("SELECT aadhar FROM employees WHERE ename=?", ("Amit Kumar",)).fetchone()
+        n = db.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
         db.close()
-        self.assertIsNone(row[0])
+        self.assertEqual(n, 0)
 
     def test_delete_removes_row_and_aadhar(self):
         self.c.post(
             "/employees",
             data={
                 "ename": "Amit Kumar",
+                "pno": "98765 43210",
+                "doj": "2026-01-15",
                 "basic": "18000",
                 "photo": (io.BytesIO(PNG_1X1), "face.png"),
                 "aadhar": (io.BytesIO(PNG_1X1), "aadhar.png"),
@@ -404,6 +428,246 @@ class AadharTests(unittest.TestCase):
         self.assertEqual(n, 0)
         self.assertFalse(os.path.exists(aadhar_path))
         self.assertFalse(os.path.exists(photo_path))
+
+
+class ShiftTimingPresetsTests(unittest.TestCase):
+    # Shift Timing: a <datalist> with 3 presets on the input -- pick one
+    # or type any custom timing. The POST handler stores the raw string
+    # as-is (preset or custom); no allow-list.
+    PRESETS = ("9 AM – 6 PM", "10 AM – 7 PM", "12 PM – 9 PM")
+
+    def setUp(self):
+        self.c = make_client()
+        _wipe_employees()
+
+    def _add(self, shift):
+        return self.c.post(
+            "/employees",
+            data={
+                "ename": "Amit Kumar",
+                "pno": "98765 43210",
+                "doj": "2026-01-15",
+                "basic": "18000",
+                "shift": shift,
+                "aadhar": (io.BytesIO(PNG_1X1), "aadhar.png"),
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+
+    def _shift_in_db(self):
+        db = _db()
+        row = db.execute("SELECT shift FROM employees WHERE ename=?", ("Amit Kumar",)).fetchone()
+        db.close()
+        return row[0] if row else None
+
+    def test_datalist_with_three_presets(self):
+        r = self.c.get("/employees")
+        self.assertEqual(r.status_code, 200)
+        b = r.get_data(as_text=True)
+        self.assertIn('<input name="shift" list="shiftOptions"', b)
+        self.assertIn('<datalist id="shiftOptions">', b)
+        for preset in self.PRESETS:
+            self.assertIn('<option value="%s">' % preset, b)
+        self.assertIn('placeholder="e.g. 9 AM – 6 PM"', b)
+
+    def test_preset_shift_saves(self):
+        r = self._add("10 AM – 7 PM")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self._shift_in_db(), "10 AM – 7 PM")
+        self.assertIn("10 AM – 7 PM", r.get_data(as_text=True))
+
+    def test_custom_typed_shift_saves(self):
+        # A manually typed timing (not one of the presets) saves as-is.
+        r = self._add("8 AM – 4 PM")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self._shift_in_db(), "8 AM – 4 PM")
+        self.assertIn("8 AM – 4 PM", r.get_data(as_text=True))
+
+    def test_empty_shift_still_saves(self):
+        r = self._add("")
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(self._shift_in_db())
+
+
+class EmployeeValidationTests(unittest.TestCase):
+    """Strict add-form validation: only the essential fields are
+    mandatory (Name, Phone, Date of Joining, Basic Salary, Aadhar
+    Card); the rest stay optional but must be valid when filled. On
+    ANY error the employee is NOT saved, no file is written, and ONE
+    alert names every bad field.
+    """
+
+    def setUp(self):
+        self.c = make_client()
+        _wipe_employees()
+
+    def _add(self, **over):
+        data = {
+            "ename": "Amit Kumar",
+            "eadd": "Lucknow",
+            "pno": "98765 43210",
+            "doj": "2026-01-15",
+            "basic": "18000",
+            "email": "amit@shop.com",
+            "shift": "9 AM - 6 PM",
+        }
+        data.update(over)
+        # Aadhar card is mandatory: every _add submit carries a valid
+        # one unless the caller says otherwise.
+        if "aadhar" not in data:
+            data["aadhar"] = (io.BytesIO(PNG_1X1), "aadhar.png")
+        return self.c.post(
+            "/employees", data=data,
+            content_type="multipart/form-data", follow_redirects=True,
+        )
+
+    def _count(self):
+        db = _db()
+        n = db.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
+        db.close()
+        return n
+
+    def _row(self):
+        db = _db()
+        row = db.execute("SELECT * FROM employees WHERE ename=?", ("Amit Kumar",)).fetchone()
+        db.close()
+        return row
+
+    def test_missing_name_rejected(self):
+        r = self._add(ename="")
+        self.assertIn("Name bharna zaroori hai.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+
+    def test_missing_phone_rejected(self):
+        r = self._add(pno="")
+        self.assertIn("Phone number bharna zaroori hai.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+
+    def test_missing_joining_date_rejected(self):
+        r = self._add(doj="")
+        self.assertIn("Joining date bharna zaroori hai.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+
+    def test_missing_salary_rejected(self):
+        r = self._add(basic="")
+        self.assertIn("Basic salary bharna zaroori hai.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+
+    def test_short_phone_rejected(self):
+        r = self._add(pno="987654321")
+        self.assertIn("Phone number galat hai — 10 digit ka number daalo.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+
+    def test_phone_with_letters_rejected(self):
+        r = self._add(pno="98765abcde")
+        self.assertIn("Phone number galat hai — 10 digit ka number daalo.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+
+    def test_phone_not_starting_with_mobile_digit_rejected(self):
+        r = self._add(pno="5876543210")
+        self.assertIn("Phone number galat hai — 10 digit ka number daalo.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+
+    def test_plus91_phone_saves_cleaned(self):
+        r = self._add(pno="+91 98765 43210")
+        self.assertEqual(r.status_code, 200)
+        row = self._row()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["pno"], "9876543210")
+
+    def test_zero_salary_rejected(self):
+        r = self._add(basic="0")
+        self.assertIn("Salary 0 se zyada honi chahiye.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+
+    def test_negative_salary_rejected(self):
+        r = self._add(basic="-5000")
+        self.assertIn("Salary 0 se zyada honi chahiye.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+
+    def test_non_numeric_salary_rejected(self):
+        r = self._add(basic="eighteen")
+        self.assertIn("Basic salary ek number honi chahiye.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+
+    def test_future_joining_date_rejected(self):
+        r = self._add(doj="2099-01-01")
+        self.assertIn("Joining date aane wale din ki nahi ho sakti.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+
+    def test_unparseable_joining_date_rejected(self):
+        r = self._add(doj="not-a-date")
+        self.assertIn("Joining date galat hai — sahi date daalo.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+
+    def test_two_bad_fields_both_named(self):
+        # One submit with two bad fields: nothing saved, and the
+        # single alert names BOTH problems.
+        r = self._add(pno="123", basic="0")
+        b = r.get_data(as_text=True)
+        self.assertIn("Phone number galat hai — 10 digit ka number daalo.", b)
+        self.assertIn("Salary 0 se zyada honi chahiye.", b)
+        self.assertEqual(self._count(), 0)
+
+    def test_bad_fields_with_valid_photo_writes_no_file(self):
+        # A bad submit with a valid photo: no employee, no file left
+        # on disk. (An earlier test in this module may have written
+        # the same path, so clear it first.)
+        photo_path = os.path.join(WORK, "static", "emp_photos", "E01.png")
+        if os.path.exists(photo_path):
+            os.remove(photo_path)
+        r = self.c.post(
+            "/employees",
+            data={
+                "ename": "Amit Kumar",
+                "pno": "123",
+                "doj": "2026-01-15",
+                "basic": "18000",
+                "photo": (io.BytesIO(PNG_1X1), "face.png"),
+                "aadhar": (io.BytesIO(PNG_1X1), "aadhar.png"),
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        self.assertIn("Phone number galat hai — 10 digit ka number daalo.", r.get_data(as_text=True))
+        self.assertEqual(self._count(), 0)
+        self.assertFalse(os.path.exists(os.path.join(WORK, "static", "emp_photos", "E01.png")))
+
+    def test_valid_minimal_form_saves(self):
+        # Only the mandatory fields (the four text fields + the
+        # Aadhar file): optional ones stay empty.
+        r = self.c.post(
+            "/employees",
+            data={
+                "ename": "Amit Kumar",
+                "pno": "98765 43210",
+                "doj": "2026-01-15",
+                "basic": "18000",
+                "aadhar": (io.BytesIO(PNG_1X1), "aadhar.png"),
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        self.assertEqual(r.status_code, 200)
+        row = self._row()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["empid"], "E01")
+        self.assertEqual(row["pno"], "9876543210")
+        self.assertEqual(row["doj"], "2026-01-15")
+        self.assertEqual(row["basic"], 18000.0)
+        self.assertIsNone(row["email"])
+        self.assertIsNone(row["shift"])
+        self.assertIsNone(row["eadd"])
+
+    def test_mandatory_inputs_have_required_attribute(self):
+        # First line of defence in the browser; the server check is
+        # the real guarantee.
+        r = self.c.get("/employees")
+        b = r.get_data(as_text=True)
+        self.assertIn('<input name="pno" placeholder="98765 43210" required>', b)
+        self.assertIn('<input name="doj" type="date" required>', b)
+        self.assertIn('name="basic" type="number" step="0.01" min="0.01" placeholder="18000" required', b)
 
 
 if __name__ == "__main__":

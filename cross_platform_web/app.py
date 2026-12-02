@@ -1833,6 +1833,23 @@ def _norm_phone(raw):
     return digits if len(digits) == 10 else ""
 
 
+def _valid_emp_phone(raw):
+    """Cleaned 10-digit Indian mobile, or "" when invalid.
+
+    Accepts spaces/dashes and an optional leading +91, 91 or 0, then
+    requires exactly 10 digits starting with 6-9. Used by the Employee
+    Details form: an employee is only added with a real mobile number.
+    """
+    digits = "".join(ch for ch in (raw or "") if ch.isdigit())
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if len(digits) != 10:
+        return ""
+    return digits if digits[0] in "6789" else ""
+
+
 def _customer_phone():
     """Normalised phone of the signed-in customer, else None."""
     u = current_user()
@@ -7022,48 +7039,86 @@ def delete_supplier(s_id):
 def employees():
     db = get_db()
     if request.method == "POST":
+        # Strict validation: the employee is added ONLY when every
+        # field is filled correctly. All problems from one submit are
+        # collected and shown together in a single alert naming each
+        # bad field; on ANY error nothing is saved and no uploaded
+        # file is written to disk. Mandatory: Name, Phone, Date of
+        # Joining, Basic Salary, Aadhar Card. Email / Address / Shift
+        # are optional but must be valid when filled; Profile Photo is
+        # optional and keeps its existing file checks.
+        errors = []
         ename = request.form.get("ename", "").strip()
         if not ename:
-            flash("Enter the employee name.", "error")
-            return redirect(url_for("employees"))
-        try:
-            basic = float(request.form.get("basic", "") or 0)
-        except ValueError:
-            flash("Basic salary must be a number.", "error")
-            return redirect(url_for("employees"))
+            errors.append("Name bharna zaroori hai.")
+        pno_raw = request.form.get("pno", "").strip()
+        pno = _valid_emp_phone(pno_raw)
+        if not pno_raw:
+            errors.append("Phone number bharna zaroori hai.")
+        elif not pno:
+            errors.append("Phone number galat hai — 10 digit ka number daalo.")
+        doj_raw = request.form.get("doj", "").strip()
+        doj = None
+        if not doj_raw:
+            errors.append("Joining date bharna zaroori hai.")
+        else:
+            doj = _parse_att_date(doj_raw)
+            if doj is None:
+                errors.append("Joining date galat hai — sahi date daalo.")
+            elif doj > date.today():
+                errors.append("Joining date aane wale din ki nahi ho sakti.")
+        basic_raw = request.form.get("basic", "").strip()
+        basic = None
+        if not basic_raw:
+            errors.append("Basic salary bharna zaroori hai.")
+        else:
+            try:
+                basic = float(basic_raw)
+                if basic <= 0:
+                    errors.append("Salary 0 se zyada honi chahiye.")
+            except ValueError:
+                errors.append("Basic salary ek number honi chahiye.")
         email = request.form.get("email", "").strip() or None
         if email and not _valid_email(email):
-            flash("That email address looks invalid.", "error")
-            return redirect(url_for("employees"))
+            errors.append("Email address galat hai.")
         shift = request.form.get("shift", "").strip() or None
         empid = _next_id(db, "employees", "empid", "E", 2)
-        # Profile photo + Aadhar card (both optional): JPG/PNG only, max
-        # 2 MB each. Validate BOTH files before writing either, so a bad
-        # second file cannot orphan the first on disk. Photos go under
-        # static/emp_photos/<empid>.<ext> (public static route); Aadhar
-        # cards go under static/emp_aadhar/<empid>.<ext> but are NEVER
-        # served from the static route -- see _require_login and the
+        # Profile photo (optional) + Aadhar card (MANDATORY): JPG/PNG
+        # only, max 2 MB each. Validate BOTH files before writing
+        # either, so a bad second file cannot orphan the first on
+        # disk. Photos go under static/emp_photos/<empid>.<ext>
+        # (public static route); Aadhar cards go under
+        # static/emp_aadhar/<empid>.<ext> but are NEVER served from
+        # the static route -- see _require_login and the
         # /employees/aadhar/<empid> route below. Invalid file -> the
         # employee is not saved at all.
-        def _read_upload(field, label):
+        def _read_upload(field, label, required=False):
+            # Returns ((ext, bytes), None) on success, (None, None)
+            # when no file was chosen (and none is required),
+            # (None, error-string) when the file is missing but
+            # required, or bad. Errors are returned, not flashed, so
+            # they join the single combined alert below.
             f = request.files.get(field)
             if f is None or not (f.filename or "").strip():
+                if required:
+                    return None, "%s upload karna zaroori hai." % label
                 return None, None
             ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
             if ext not in ("jpg", "jpeg", "png"):
-                flash("%s must be a JPG or PNG image." % label, "error")
-                return False, None
+                return None, "%s must be a JPG or PNG image." % label
             data = f.read()
             if len(data) > 2 * 1024 * 1024:
-                flash("%s must be under 2 MB." % label, "error")
-                return False, None
+                return None, "%s must be under 2 MB." % label
             return (ext, data), None
 
-        photo_data, _ = _read_upload("photo", "Profile photo")
-        if photo_data is False:
-            return redirect(url_for("employees"))
-        aadhar_data, _ = _read_upload("aadhar", "Aadhar card")
-        if aadhar_data is False:
+        photo_data, photo_err = _read_upload("photo", "Profile photo")
+        if photo_err:
+            errors.append(photo_err)
+        aadhar_data, aadhar_err = _read_upload("aadhar", "Aadhar card", required=True)
+        if aadhar_err:
+            errors.append(aadhar_err)
+        if errors:
+            flash(" ".join(errors), "error")
             return redirect(url_for("employees"))
         photo_url = None
         if photo_data:
@@ -7087,8 +7142,8 @@ def employees():
                 empid,
                 ename,
                 request.form.get("eadd", "").strip() or None,
-                request.form.get("pno", "").strip() or None,
-                request.form.get("doj", "").strip() or None,
+                pno,
+                doj.isoformat(),
                 basic,
                 email,
                 shift,
@@ -7129,13 +7184,13 @@ def employees():
   <form method="post" action="/employees" enctype="multipart/form-data"><div class="form-grid">
     <div class="field"><label>Name</label><input name="ename" placeholder="e.g. Amit Kumar" required></div>
     <div class="field"><label>Address</label><input name="eadd" placeholder="e.g. Lucknow"></div>
-    <div class="field"><label>Phone</label><input name="pno" placeholder="98765 43210"></div>
-    <div class="field"><label>Date of Joining</label><input name="doj" type="date"></div>
-    <div class="field"><label>Basic Salary (&#8377;)</label><input name="basic" type="number" step="0.01" min="0" placeholder="18000"></div>
+    <div class="field"><label>Phone</label><input name="pno" placeholder="98765 43210" required></div>
+    <div class="field"><label>Date of Joining</label><input name="doj" type="date" required></div>
+    <div class="field"><label>Basic Salary (&#8377;)</label><input name="basic" type="number" step="0.01" min="0.01" placeholder="18000" required></div>
     <div class="field"><label>Email Address</label><input name="email" type="email" placeholder="e.g. amit@shop.com"></div>
-    <div class="field"><label>Shift Timing</label><input name="shift" placeholder="e.g. 9 AM – 6 PM"></div>
+    <div class="field"><label>Shift Timing</label><input name="shift" list="shiftOptions" placeholder="e.g. 9 AM – 6 PM"><datalist id="shiftOptions"><option value="9 AM – 6 PM"><option value="10 AM – 7 PM"><option value="12 PM – 9 PM"></datalist></div>
     <div class="field"><label>Profile Photo</label><input name="photo" type="file" accept=".jpg,.jpeg,.png"></div>
-    <div class="field"><label>Aadhar Card</label><input name="aadhar" type="file" accept=".jpg,.jpeg,.png"></div>
+    <div class="field"><label>Aadhar Card</label><input name="aadhar" type="file" accept=".jpg,.jpeg,.png" required></div>
   </div><button type="submit">Add Employee</button></form>
 </div>
 <div class="panel"><table><tr><th>ID</th><th>Photo</th><th>Name</th><th>Email</th><th>Phone</th><th>Address</th><th>Joined</th><th>Shift</th><th>Basic</th><th>Aadhar</th><th></th></tr>%s</table></div>
