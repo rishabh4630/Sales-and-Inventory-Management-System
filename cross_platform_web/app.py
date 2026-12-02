@@ -42,6 +42,7 @@ import re
 import random
 import shutil
 import struct
+import smtplib
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -49,6 +50,8 @@ import secrets
 import sqlite3
 import zlib
 from datetime import date, timedelta
+from email.headerregistry import Address
+from email.message import EmailMessage
 from functools import wraps
 
 from flask import Flask, flash, g, has_request_context, jsonify, redirect, render_template_string, request, send_file, session, url_for
@@ -247,7 +250,19 @@ def init_db(seed=True):
             name TEXT UNIQUE NOT NULL,
             phone TEXT,
             address TEXT,
+            email TEXT,
             created_on TEXT
+        );
+        CREATE TABLE IF NOT EXISTS email_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            to_email TEXT NOT NULL,
+            subject TEXT,
+            orderno TEXT,
+            sent_by TEXT,
+            status TEXT NOT NULL DEFAULT 'sent',
+            detail TEXT,
+            created_on TEXT NOT NULL
         );
         """
     )
@@ -283,6 +298,9 @@ def _migrate(db):
         # customer accounts (their login id + the key that links them to
         # their orders, matched on the last 10 digits).
         "users": [("password_hash", "TEXT"), ("phone", "TEXT")],
+        # Email (Dec 2026): customers.email is where invoices and offer
+        # mails go, looked up by the order's phone number.
+        "customers": [("email", "TEXT")],
     }
     for tbl, additions in wanted.items():
         have = cols.get(tbl, set())
@@ -1840,8 +1858,12 @@ def _require_login():
         return redirect(url_for("login"))
     if user["role"] == "customer":
         if path in ("/", "/orders", "/invoices", "/products", "/profile") or path.startswith("/invoice/"):
-            if request.method == "POST" and path != "/profile":
-                # Customers never place orders or add products.
+            if request.method == "POST" and path != "/profile" and not (
+                path.startswith("/invoice/") and path.endswith("/email")
+            ):
+                # Customers never place orders or add products. (Emailing
+                # their own invoice is allowed -- ownership is checked
+                # again inside the route.)
                 flash("That action is not allowed for your account.", "error")
                 return redirect(url_for("home"))
             return None
@@ -1875,6 +1897,7 @@ I18N = {
         "profile": "Profile", "database_backup": "Database Backup", "settings": "Settings",
         "search": "Search", "search_ph": "Search products, orders\u2026",
         "assistant": "AI Assistant",
+        "send_offers": "Send Offers", "email_log": "Email Log",
         "toggle_theme": "Toggle dark mode",
         "lang_toggle": "Switch language",
         "sec_sales": "SALES", "sec_inventory": "INVENTORY", "sec_orders": "ORDERS",
@@ -1893,6 +1916,7 @@ I18N = {
         "profile": "\u092a\u094d\u0930\u094b\u092b\u093c\u093e\u0907\u0932", "database_backup": "\u0921\u0947\u091f\u093e\u092c\u0947\u0938 \u092c\u0948\u0915\u0905\u092a", "settings": "\u0938\u0947\u091f\u093f\u0902\u0917\u094d\u0938",
         "search": "\u0916\u094b\u091c", "search_ph": "\u0909\u0924\u094d\u092a\u093e\u0926, \u0911\u0930\u094d\u0921\u0930 \u0916\u094b\u091c\u0947\u0902\u2026",
         "assistant": "\u090f\u0906\u0908 \u0938\u0939\u093e\u092f\u0915",
+        "send_offers": "ऑफर भेजें", "email_log": "ईमेल लॉग",
         "toggle_theme": "\u0921\u093e\u0930\u094d\u0915 \u092e\u094b\u0921 \u092c\u0926\u0932\u0947\u0902",
         "lang_toggle": "\u092d\u093e\u0937\u093e \u092c\u0926\u0932\u0947\u0902",
         "sec_sales": "\u092c\u093f\u0915\u094d\u0930\u0940", "sec_inventory": "\u0938\u094d\u091f\u0949\u0915", "sec_orders": "\u0911\u0930\u094d\u0921\u0930",
@@ -2158,6 +2182,17 @@ _BODY_HI = {
     "Refund is calculated automatically: unit price x qty, less the proportional share of the order discount.": "\u0930\u093f\u092b\u0902\u0921 \u0905\u092a\u0928\u0947 \u0906\u092a \u0928\u093f\u0915\u0932\u0924\u093e \u0939\u0948: \u0907\u0915\u093e\u0908 \u0915\u0940\u092e\u0924 \u00d7 \u092e\u093e\u0924\u094d\u0930\u093e, \u0911\u0930\u094d\u0921\u0930 \u091b\u0942\u091f \u0915\u093e \u0906\u0928\u0941\u092a\u093e\u0924\u093f\u0915 \u0939\u093f\u0938\u094d\u0938\u093e \u0918\u091f\u093e\u0915\u0930\u0964",
     "Record Return": "\u0935\u093e\u092a\u0938\u0940 \u0926\u0930\u094d\u091c \u0915\u0930\u0947\u0902",
     "No returns recorded yet.": "\u0905\u092d\u0940 \u0915\u094b\u0908 \u0935\u093e\u092a\u0938\u0940 \u0926\u0930\u094d\u091c \u0928\u0939\u0940\u0902\u0964",
+    # --- email ---
+    "<h2>Email Log</h2>": "<h2>ईमेल लॉग</h2>",
+    "<h2>Send Offers</h2>": "<h2>ऑफर भेजें</h2>",
+    "<h3>Email Invoice</h3>": "<h3>बिल ईमेल करें</h3>",
+    "<h3>Send a Test Email</h3>": "<h3>टेस्ट ईमेल भेजें</h3>",
+    "<h3>Email (SMTP)</h3>": "<h3>ईमेल (SMTP)</h3>",
+    ">Email Invoice</button>": ">बिल ईमेल करें</button>",
+    ">Send Test Email</button>": ">टेस्ट ईमेल भेजें</button>",
+    ">Send Offers</a>": ">ऑफर भेजें</a>",
+    ">Email Log</a>": ">ईमेल लॉग</a>",
+    "Set up email in Settings first — add the SMTP details, then invoices can be emailed from here.": "पहले Settings में ईमेल सेट करें — SMTP जानकारी भरें, फिर बिल ईमेल किए जा सकेंगे।",
     "<label>Reason</label>": "<label>कारण</label>",
     "<th>Reason</th>": "<th>कारण</th>",
     ">Damaged product<": ">क्षतिग्रस्त उत्पाद<",
@@ -3196,7 +3231,9 @@ table tbody tr:hover td { background: rgba(99, 102, 241, .06); }
     <a href="/expenses" class="{{ 'active' if active=='expenses' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>{{ t('shop_expenses') }}</a>{% endif %}
     {% if user_role != 'customer' %}<h3>{{ t('sec_insight') }}</h3>
     <a href="/reports" class="{{ 'active' if active=='reports' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>{{ t('reports') }}</a>
-    <a href="/assistant" class="{{ 'active' if active=='assistant' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9Z"/></svg>{{ t('assistant') }}</a>{% endif %}
+    <a href="/assistant" class="{{ 'active' if active=='assistant' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9Z"/></svg>{{ t('assistant') }}</a>
+    {% if user_role == 'admin' %}<a href="/notifications/send" class="{{ 'active' if active=='send_offers' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>{{ t('send_offers') }}</a>
+    <a href="/email-log" class="{{ 'active' if active=='email_log' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>{{ t('email_log') }}</a>{% endif %}{% endif %}
     <h3>{{ t('sec_settings') }}</h3>
     {% if user_role == 'admin' %}<a href="/users" class="{{ 'active' if active=='users' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/></svg>{{ t('user_management') }}</a>{% endif %}
     <a href="/profile" class="{{ 'active' if active=='profile' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>{{ t('profile') }}</a>
@@ -3819,6 +3856,11 @@ def page(title, body, active=""):
             ).fetchone()[0]
         except Exception:
             low_count = 0
+    # Customers see their real email in the topbar/sidebar, never the
+    # synthetic phone@customer.local login id.
+    user_email = user["email"] if user else None
+    if user and user["role"] == "customer":
+        user_email = _customer_email_by_phone(get_db(), user["phone"]) or user["email"]
     if session.get("lang") == "hi":
         title = _i18n_body(title, _TITLE_HI)
         body = _i18n_body(body, _BODY_HI)
@@ -3828,7 +3870,7 @@ def page(title, body, active=""):
         body=body,
         active=active,
         user_name=(user["name"] if user else None),
-        user_email=(user["email"] if user else None),
+        user_email=user_email,
         user_role=(user["role"] if user else None),
         low_count=low_count,
         t=t,
@@ -7253,6 +7295,12 @@ def billing():
     if request.method == "POST":
         c_name = request.form.get("c_name", "").strip()
         phone = request.form.get("phone_no", "").strip() or None
+        email = request.form.get("email", "").strip() or None
+        email_warn = ""
+        if email and not _valid_email(email):
+            # Never block a sale over a bad email -- warn and continue.
+            email_warn = "That email address looks invalid — the bill was saved without it."
+            email = None
         p_ids = request.form.getlist("p_id")
         qtys = request.form.getlist("qty")
         try:
@@ -7314,11 +7362,14 @@ def billing():
         ).fetchone()
         if existing is None:
             db.execute(
-                "INSERT INTO customers (name, phone, address, created_on) VALUES (?,?,?,?)",
-                (c_name, phone, None, _today()),
+                "INSERT INTO customers (name, phone, address, email, created_on) VALUES (?,?,?,?,?)",
+                (c_name, phone, None, email, _today()),
             )
-        elif phone and not (existing["phone"] or "").strip():
-            db.execute("UPDATE customers SET phone=? WHERE id=?", (phone, existing["id"]))
+        else:
+            if phone and not (existing["phone"] or "").strip():
+                db.execute("UPDATE customers SET phone=? WHERE id=?", (phone, existing["id"]))
+            if email and (existing["email"] or "").strip() != email:
+                db.execute("UPDATE customers SET email=? WHERE id=?", (email, existing["id"]))
         for i, (product, qty) in enumerate(lines):
             line_discount = discount if i == 0 else 0.0
             db.execute("UPDATE products SET qty = qty - ? WHERE p_id=?", (qty, product["p_id"]))
@@ -7343,6 +7394,8 @@ def billing():
         db.commit()
         log_activity(db, "billing", "Bill %s for %s (%d items, %s incl. GST, %s)" % (orderno, c_name, len(lines), _rs(math["total"]), method))
         db.commit()
+        if email_warn:
+            flash(email_warn, "error")
         flash("Bill %s ban gaya. Total %s (%s)." % (orderno, _rs(math["total"]), method))
         return redirect(url_for("invoice_view", orderno=orderno))
     products = db.execute("SELECT p_id, p_name, qty, sprice FROM products ORDER BY p_name").fetchall()
@@ -7357,6 +7410,18 @@ def billing():
         "UNION SELECT c_name FROM customer_orders ORDER BY c_name"
     ).fetchall()
     cust_opts = "".join('<option value="%s">' % _esc(n[0]) for n in cust_names)
+    # Email prefill: known customers' emails by phone and by name, so
+    # typing a known phone/name fills the email box (staff can change it).
+    email_by_phone, email_by_name = {}, {}
+    for r in db.execute("SELECT name, phone, email FROM customers WHERE email IS NOT NULL AND email != ''").fetchall():
+        em = (r["email"] or "").strip()
+        if not em:
+            continue
+        ph = _norm_phone(r["phone"])
+        if ph:
+            email_by_phone[ph] = em
+        email_by_name[(r["name"] or "").strip().lower()] = em
+    email_json = json.dumps({"by_phone": email_by_phone, "by_name": email_by_name}).replace("<", "\\u003c")
     body = """
 <h2>Billing</h2>
 <p class="hint">Mall counter jaisa bill — pehle customer ka naam + phone, phir products scan ya search karke cart mein jodein, phir Generate Bill dabayein. GST invoice turant ban jayega.</p>
@@ -7365,6 +7430,7 @@ def billing():
   <div class="form-grid">
     <div class="field"><label>Customer Name</label><input name="c_name" id="billCustName" list="billCustomerList" placeholder="e.g. Rahul Verma" required></div>
     <div class="field"><label>Phone</label><input name="phone_no" id="billCustPhone" placeholder="e.g. 98765 43210" inputmode="tel"></div>
+    <div class="field"><label>Email (optional)</label><input name="email" id="billCustEmail" type="email" placeholder="e.g. rahul@example.com"></div>
   </div>
   <datalist id="billCustomerList">__BILL_CUST_OPTS__</datalist>
 </div>
@@ -7538,8 +7604,29 @@ __SCAN_UI__
   totals();
 })();
 </script>
+<script>
+(function () {
+  var MAPS = __BILL_EMAIL_JSON__;
+  var phoneEl = document.getElementById('billCustPhone');
+  var nameEl = document.getElementById('billCustName');
+  var emailEl = document.getElementById('billCustEmail');
+  if (!phoneEl || !emailEl) return;
+  function normPhone(s) { var d = String(s || '').replace(/\\D/g, ''); return d.length > 10 ? d.slice(-10) : d; }
+  function fill() {
+    if (emailEl.value.trim()) return;
+    var byPhone = MAPS.by_phone[normPhone(phoneEl.value)];
+    if (byPhone) { emailEl.value = byPhone; return; }
+    var byName = MAPS.by_name[(nameEl.value || '').trim().toLowerCase()];
+    if (byName) emailEl.value = byName;
+  }
+  phoneEl.addEventListener('change', fill);
+  phoneEl.addEventListener('blur', fill);
+  if (nameEl) nameEl.addEventListener('change', fill);
+})();
+</script>
 """
     body = body.replace("__BILL_CUST_OPTS__", cust_opts)
+    body = body.replace("__BILL_EMAIL_JSON__", email_json)
     body = body.replace("__SCAN_UI__", scan_ui("billing", "[]", json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])))
     body = body.replace("__BILL_PROD_JSON__", prod_json)
     return page("Billing", body, active="billing")
@@ -7954,7 +8041,8 @@ def invoice_view(orderno):
         flash("That bill is not yours.", "error")
         return redirect(url_for("home"))
     return page("Invoice " + data["inv_no"],
-                _invoice_html(data, get_setting(db, "upi_id"), get_setting(db, "shop_name", "Sales & Inventory")),
+                _invoice_html(data, get_setting(db, "upi_id"), get_setting(db, "shop_name", "Sales & Inventory"))
+                + _invoice_email_form(db, data),
                 active="invoices")
 
 
@@ -7968,20 +8056,284 @@ def invoice_pdf(orderno):
     if current_role() == "customer" and not _order_is_mine(data["order"]["phone_no"]):
         flash("That bill is not yours.", "error")
         return redirect(url_for("home"))
-    try:
-        from weasyprint import HTML
-    except Exception:
+    pdf = _invoice_pdf_bytes(db, data)
+    if pdf is None:
         flash("PDF engine (WeasyPrint) is not installed on this server — use Print, then Save as PDF.", "error")
         return redirect(url_for("invoice_view", orderno=orderno))
-    # Note: WeasyPrint runs no JavaScript, so the UPI QR image itself does
-    # not render in the PDF -- the PDF carries the UPI ID, amount and the
-    # full upi:// link as text instead. The scannable QR is on the web invoice.
-    pdf = HTML(string=_invoice_html(data, get_setting(db, "upi_id"), get_setting(db, "shop_name", "Sales & Inventory"))).write_pdf()
     return app.response_class(
         pdf,
         mimetype="application/pdf",
         headers={"Content-Disposition": 'attachment; filename="%s.pdf"' % data["inv_no"]},
     )
+
+
+def _invoice_email_form(db, data):
+    """Email-invoice panel shown under the invoice (never inside the
+    PDF -- the PDF is built from _invoice_html alone). Customers get a
+    locked To (their own stored address); staff/admin get an editable
+    one prefilled with the customer's saved email."""
+    o = data["order"]
+    if not _smtp_configured(db):
+        return ('<div class="panel"><h3>Email Invoice</h3>'
+                '<p class="hint">Set up email in Settings first — add the SMTP details, then invoices can be emailed from here.</p></div>')
+    saved = _customer_email_by_phone(db, o["phone_no"])
+    if current_role() == "customer":
+        if not saved:
+            return ('<div class="panel"><h3>Email Invoice</h3>'
+                    '<p class="hint">Add your email on your <a href="/profile">Profile</a> page first, then you can email this invoice to yourself.</p></div>')
+        to_field = '<input name="email" value="%s" readonly>' % _esc(saved)
+    else:
+        to_field = '<input name="email" value="%s" placeholder="customer@example.com">' % _esc(saved)
+    return """
+<div class="panel"><h3>Email Invoice</h3>
+  <form method="post" action="/invoice/__ORDERNO__/email"><div class="form-grid">
+    <div class="field"><label>Send to</label>__TO__</div>
+  </div><p class="hint">The invoice PDF is attached. The customer's saved email is filled in — change it here if they gave a new one.</p>
+  <button type="submit">Email Invoice</button></form>
+</div>
+""".replace("__ORDERNO__", _esc(o["orderno"])).replace("__TO__", to_field)
+
+
+@app.route("/invoice/<orderno>/email", methods=["POST"])
+def invoice_email(orderno):
+    db = get_db()
+    data = _invoice_data(db, orderno)
+    if data is None:
+        flash("Order not found.", "error")
+        return redirect(url_for("invoices"))
+    if current_role() == "customer" and not _order_is_mine(data["order"]["phone_no"]):
+        flash("That bill is not yours.", "error")
+        return redirect(url_for("home"))
+    o = data["order"]
+    m = data["math"]
+    shop_name = get_setting(db, "shop_name", "Sales & Inventory")
+    if not _smtp_configured(db):
+        flash("Email is not set up yet — ask the admin to add the SMTP details in Settings first.", "error")
+        return redirect(url_for("invoice_view", orderno=orderno))
+    saved = _customer_email_by_phone(db, o["phone_no"])
+    if current_role() == "customer":
+        # A customer may only mail their own bill to their own stored
+        # address -- never to an address they type in.
+        to_email = saved
+        if not to_email:
+            flash("Add your email on your Profile page first, then email the invoice.", "error")
+            return redirect(url_for("invoice_view", orderno=orderno))
+    else:
+        to_email = request.form.get("email", "").strip() or saved
+        if not _valid_email(to_email):
+            flash("No email address for this customer — type one in the box first.", "error")
+            return redirect(url_for("invoice_view", orderno=orderno))
+    pdf = _invoice_pdf_bytes(db, data)
+    if pdf is None:
+        flash("PDF engine (WeasyPrint) is not installed on this server — use Print, then Save as PDF.", "error")
+        return redirect(url_for("invoice_view", orderno=orderno))
+    subject = "Invoice %s — %s" % (data["inv_no"], shop_name)
+    upi = get_setting(db, "upi_id")
+    html = (
+        "<p>Namaste %s,</p>"
+        "<p>Your invoice <b>%s</b> for order <b>%s</b> (%s) is attached.</p>"
+        "<p>Total (incl. GST): <b>%s</b></p>"
+        "%s"
+        "<p>Thank you for shopping with us!</p>"
+        "<p>— %s</p>"
+        % (_esc(o["c_name"]), data["inv_no"], _esc(o["orderno"]), _fmt_date(o["order_date"]),
+           _rs(m["total"]),
+           ("<p>Pay by UPI: %s</p>" % _esc(upi)) if upi else "",
+           _esc(shop_name))
+    )
+    text = (
+        "Namaste %s,\n\nYour invoice %s for order %s (%s) is attached.\n"
+        "Total (incl. GST): %s\n%s\nThank you for shopping with us!\n— %s\n"
+        % (o["c_name"], data["inv_no"], o["orderno"], _fmt_date(o["order_date"]),
+           _rs(m["total"]),
+           ("Pay by UPI: %s\n" % upi) if upi else "",
+           shop_name)
+    )
+    ok, detail = _send_email(db, to_email=to_email, to_name=o["c_name"], subject=subject,
+                             html=html, text=text,
+                             attachment=("%s.pdf" % data["inv_no"], pdf, "application/pdf"))
+    _log_email(db, "invoice", to_email, subject, o["orderno"], "sent" if ok else "failed", detail)
+    if ok:
+        flash("Invoice emailed to %s." % to_email)
+    else:
+        flash("Could not email the invoice: %s" % detail, "error")
+    return redirect(url_for("invoice_view", orderno=orderno))
+
+
+# ---------------------------------------------------------------------------
+# Email via SMTP (Dec 2026) -- invoice PDFs + offer broadcasts.
+# Stdlib smtplib + EmailMessage only, no new dependency. Credentials live
+# in Settings (never in code, never logged, never rendered in full).
+# NOTE: SMTP on Render free tier is unproven -- the Settings test-email
+# button is how the owner finds out whether it connects at all.
+# ---------------------------------------------------------------------------
+SMTP_TIMEOUT = 30
+EMAIL_BROADCAST_CAP = 100
+
+
+def _valid_email(addr):
+    """Loose check: must contain @ and no spaces. Anything stricter
+    would block real shop customers with unusual addresses."""
+    addr = (addr or "").strip()
+    return bool(addr) and "@" in addr and " " not in addr and len(addr) >= 3
+
+
+def _smtp_config(db):
+    """(host, port, user, password, security, sender, sender_name)."""
+    host = get_setting(db, "smtp_host", "smtp.gmail.com")
+    try:
+        port = int(get_setting(db, "smtp_port", "587") or 587)
+    except ValueError:
+        port = 587
+    user = get_setting(db, "smtp_user")
+    password = get_setting(db, "smtp_password")
+    security = get_setting(db, "smtp_security", "starttls")
+    if security not in ("starttls", "ssl"):
+        security = "starttls"
+    sender = get_setting(db, "smtp_sender")
+    name = get_setting(db, "smtp_sender_name") or get_setting(db, "shop_name", "Sales & Inventory")
+    return host, port, user, password, security, sender, name
+
+
+def _smtp_configured(db):
+    host, _port, user, password, _sec, sender, _name = _smtp_config(db)
+    return bool(host and user and password and sender)
+
+
+def _customer_email_by_phone(db, phone_no):
+    """Canonical address for a customer: customers.email looked up by
+    the (normalised) phone number. Returns "" when none is stored --
+    the caller must then refuse gracefully, never guess an address."""
+    ph = _norm_phone(phone_no)
+    if not ph:
+        return ""
+    for r in db.execute("SELECT phone, email FROM customers WHERE email IS NOT NULL AND email != ''").fetchall():
+        if _norm_phone(r["phone"]) == ph:
+            return (r["email"] or "").strip()
+    return ""
+
+
+def _save_customer_email(db, name, phone, email):
+    """Upsert customers.email for a person, matched by normalised phone
+    first (the identity that links accounts to orders), else by name."""
+    ph = _norm_phone(phone)
+    target = None
+    if ph:
+        for r in db.execute("SELECT id, phone FROM customers WHERE phone IS NOT NULL").fetchall():
+            if _norm_phone(r["phone"]) == ph:
+                target = r["id"]
+                break
+    if target is None and name:
+        row = db.execute("SELECT id FROM customers WHERE UPPER(name)=UPPER(?)", (name,)).fetchone()
+        target = row["id"] if row else None
+    if target is not None:
+        db.execute("UPDATE customers SET email=? WHERE id=?", (email, target))
+    else:
+        db.execute(
+            "INSERT INTO customers (name, phone, address, email, created_on) VALUES (?,?,?,?,?)",
+            (name, phone or None, None, email, _today()),
+        )
+    db.commit()
+
+
+def _invoice_pdf_bytes(db, data):
+    """Invoice PDF bytes with the existing builder, or None when the
+    PDF engine is unavailable. Shared by the download route and email."""
+    try:
+        from weasyprint import HTML
+    except Exception:
+        return None
+    # Note: WeasyPrint runs no JavaScript, so the UPI QR image itself does
+    # not render in the PDF -- the PDF carries the UPI ID, amount and the
+    # full upi:// link as text instead. The scannable QR is on the web invoice.
+    return HTML(string=_invoice_html(data, get_setting(db, "upi_id"), get_setting(db, "shop_name", "Sales & Inventory"))).write_pdf()
+
+
+def _build_email(*, sender, sender_name, to_email, to_name, subject, html, text=None, attachment=None):
+    """One EmailMessage. attachment is (filename, bytes, mimetype)."""
+    msg = EmailMessage()
+    msg["From"] = Address(display_name=sender_name or "", addr_spec=sender)
+    msg["To"] = Address(display_name=to_name or "", addr_spec=to_email)
+    msg["Subject"] = subject
+    if text:
+        msg.set_content(text)
+        msg.add_alternative(html, subtype="html")
+    else:
+        msg.set_content(html, subtype="html")
+    if attachment is not None:
+        filename, data, mimetype = attachment
+        maintype, _, subtype = (mimetype or "application/octet-stream").partition("/")
+        msg.add_attachment(data, maintype=maintype or "application",
+                           subtype=subtype or "octet-stream", filename=filename)
+    return msg
+
+
+def _smtp_send_many(db, messages):
+    """Send several EmailMessages over one SMTP connection (one login
+    for the whole broadcast). Returns a list of (ok, detail) aligned
+    with messages. Never raises: a failed send is a flash message + a
+    'failed' log row, never a 500."""
+    host, port, user, password, security, _sender, _name = _smtp_config(db)
+    if not (host and user and password):
+        return [(False, "Email is not set up yet — add the SMTP details in Settings first")] * len(messages)
+    try:
+        if security == "ssl":
+            server = smtplib.SMTP_SSL(host, port, timeout=SMTP_TIMEOUT)
+        else:
+            server = smtplib.SMTP(host, port, timeout=SMTP_TIMEOUT)
+        try:
+            server.ehlo()
+            if security == "starttls":
+                server.starttls()
+                server.ehlo()
+            server.login(user, password)
+            results = []
+            for msg in messages:
+                try:
+                    server.send_message(msg)
+                    results.append((True, "Sent via %s:%d" % (host, port)))
+                except smtplib.SMTPException as e:
+                    results.append((False, "SMTP error: %s" % str(e)[:300]))
+                except Exception as e:
+                    results.append((False, "Send failed: %s" % str(e)[:200]))
+            return results
+        finally:
+            try:
+                server.quit()
+            except Exception:
+                pass
+    except smtplib.SMTPException as e:
+        return [(False, "SMTP error: %s" % str(e)[:300])] * len(messages)
+    except Exception as e:
+        return [(False, "Could not reach the mail server: %s" % str(e)[:200])] * len(messages)
+
+
+def _smtp_send(db, msg):
+    """Send one EmailMessage. Returns (ok, detail)."""
+    return _smtp_send_many(db, [msg])[0]
+
+
+def _send_email(db, *, to_email, to_name, subject, html, text=None, attachment=None):
+    """Send one mail to one address. Returns (ok, detail)."""
+    _host, _port, _user, _pw, _sec, sender, sender_name = _smtp_config(db)
+    if not _smtp_configured(db):
+        return False, "Email is not set up yet — add the SMTP details in Settings first"
+    msg = _build_email(sender=sender, sender_name=sender_name, to_email=to_email,
+                       to_name=to_name, subject=subject, html=html, text=text,
+                       attachment=attachment)
+    return _smtp_send(db, msg)
+
+
+def _log_email(db, kind, to_email, subject, orderno, status, detail):
+    """One row per recipient in the email log (admins can review it)."""
+    u = current_user()
+    db.execute(
+        "INSERT INTO email_log (kind, to_email, subject, orderno, sent_by, status, detail, created_on)"
+        " VALUES (?,?,?,?,?,?,?,?)",
+        (kind, to_email, subject, orderno,
+         u["name"] if u else "system", status, (detail or "")[:500], _today()),
+    )
+    db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -9485,8 +9837,12 @@ def customers():
             name = request.form.get("cust_name", "").strip()
             phone = request.form.get("phone", "").strip() or None
             address = request.form.get("address", "").strip() or None
+            email = request.form.get("email", "").strip() or None
             if not name:
                 flash("Customer ka naam bharna zaroori hai.", "error")
+                return redirect(url_for("customers"))
+            if email and not _valid_email(email):
+                flash("That email address looks invalid.", "error")
                 return redirect(url_for("customers"))
             exists = db.execute(
                 "SELECT 1 FROM customers WHERE UPPER(name)=UPPER(?)", (name,)
@@ -9496,9 +9852,9 @@ def customers():
                 return redirect(url_for("customers"))
             try:
                 db.execute(
-                    "INSERT INTO customers (name, phone, address, created_on)"
-                    " VALUES (?,?,?,?)",
-                    (name, phone, address, _today()),
+                    "INSERT INTO customers (name, phone, address, email, created_on)"
+                    " VALUES (?,?,?,?,?)",
+                    (name, phone, address, email, _today()),
                 )
                 db.commit()
             except sqlite3.IntegrityError:
@@ -9507,6 +9863,27 @@ def customers():
             log_activity(db, "customer", "Added customer %s" % name)
             db.commit()
             flash("Customer %s add ho gaya." % name)
+            return redirect(url_for("customers"))
+        if request.form.get("form_kind", "") == "set_email":
+            # Inline email edit on a customer's ledger panel.
+            c_name = request.form.get("c_name", "").strip()
+            email = request.form.get("email", "").strip() or None
+            if email and not _valid_email(email):
+                flash("That email address looks invalid.", "error")
+                return redirect(url_for("customers"))
+            if not c_name:
+                flash("Choose a customer first.", "error")
+                return redirect(url_for("customers"))
+            row = db.execute("SELECT id FROM customers WHERE UPPER(name)=UPPER(?)", (c_name,)).fetchone()
+            if row is None:
+                db.execute(
+                    "INSERT INTO customers (name, phone, address, email, created_on) VALUES (?,?,?,?,?)",
+                    (c_name, None, None, email, _today()),
+                )
+            else:
+                db.execute("UPDATE customers SET email=? WHERE id=?", (email, row["id"]))
+            db.commit()
+            flash("Email saved for %s." % c_name)
             return redirect(url_for("customers"))
         c_name = request.form.get("c_name", "").strip()
         try:
@@ -9548,7 +9925,9 @@ def customers():
         pays = db.execute(
             "SELECT * FROM payments WHERE c_name=? ORDER BY pay_date DESC, id DESC", (c_name,)
         ).fetchall()
-        ledger.append({"name": c_name, "orders": orders, "total": total, "paid": paid, "pays": pays})
+        em_row = db.execute("SELECT email FROM customers WHERE UPPER(name)=UPPER(?)", (c_name,)).fetchone()
+        ledger.append({"name": c_name, "orders": orders, "total": total, "paid": paid, "pays": pays,
+                       "email": (em_row["email"] if em_row else "") or ""})
     sections = ""
     for led in ledger:
         o_rows = "".join(
@@ -9568,13 +9947,15 @@ def customers():
         )
         sections += """
 <div class="panel"><h3>__NAME__</h3>
-<p class="hint">__N__ order(s) &middot; Total __TOTAL__ &middot; Paid __PAID__ &middot; Balance due __DUE__</p>
+<p class="hint">__N__ order(s) &middot; Total __TOTAL__ &middot; Paid __PAID__ &middot; Balance due __DUE__ &middot; Email __EMAIL__</p>
+<form method="post" action="/customers" style="margin-bottom:10px"><input type="hidden" name="form_kind" value="set_email"><input type="hidden" name="c_name" value="__NAME__"><input type="email" name="email" value="__EMAIL__" placeholder="Add email" style="width:240px"> <button type="submit" class="btn-small">Save Email</button></form>
 <table><tr><th>Order</th><th>Product</th><th class='num'>Qty</th><th class='num'>Total</th><th>Date</th><th>Status</th></tr>__ORDERS__</table>
 <h3 style="margin-top:18px">Payment History</h3>
 __PAYS__
 </div>""".replace("__NAME__", _esc(led["name"])).replace("__N__", str(len(led["orders"]))) \
             .replace("__TOTAL__", _rs(led["total"])).replace("__PAID__", _rs(led["paid"])) \
             .replace("__DUE__", _rs(led["total"] - led["paid"])).replace("__ORDERS__", o_rows) \
+            .replace("__EMAIL__", _esc(led["email"])) \
             .replace("__PAYS__", ("<table><tr><th>Date</th><th>Method</th><th class='num'>Amount</th><th>Order</th><th>Note</th></tr>" + p_rows + "</table>") if p_rows else "<p class='muted'>No payments recorded yet.</p>")
     body = """
 <h2>Customer Management</h2>
@@ -9584,6 +9965,7 @@ __PAYS__
     <input type="hidden" name="form_kind" value="add_customer">
     <div class="field"><label>Customer Name</label><input name="cust_name" placeholder="e.g. Ramesh Kumar" required></div>
     <div class="field"><label>Phone</label><input name="phone" placeholder="e.g. 9876543210"></div>
+    <div class="field"><label>Email</label><input name="email" type="email" placeholder="e.g. rahul@example.com"></div>
     <div class="field"><label>PIN Code</label><input id="pinCust" inputmode="numeric" maxlength="6" placeholder="e.g. 226001" autocomplete="off"><div id="pinCustMsg" class="hint"></div></div>
     <div class="field"><label>Address</label><input id="addrCust" name="address" placeholder="Optional"></div>
   </div><button type="submit">Add Customer</button></form>
@@ -9652,7 +10034,100 @@ def notifications():
         len(pending),
         ("<table><tr><th>Delivery</th><th>Order</th><th>Customer</th><th>Date</th><th>Status</th><th>Partner</th></tr>" + pend_rows + "</table>") if pend_rows else "<p class='muted'>No pending deliveries.</p>",
     )
+    if is_admin():
+        body += """<div class="panel"><h3>Email Offers</h3><p class="hint">Send a festival offer or notification to customers by email — each customer gets their own message.</p><p><a class="btn" href="/notifications/send">Send Offers</a> <a class="btn btn-ghost" href="/email-log">Email Log</a></p></div>"""
     return page("Notifications", body, active="notifications")
+
+
+def _broadcast_recipients(db):
+    """(name, email) for every customer with a saved valid email,
+    deduplicated by lowercase email, sorted by name. Nobody without
+    a stored address is ever mailed."""
+    seen = {}
+    for r in db.execute("SELECT name, email FROM customers WHERE email IS NOT NULL AND email != '' ORDER BY name").fetchall():
+        email = (r["email"] or "").strip()
+        if _valid_email(email):
+            seen.setdefault(email.lower(), ((r["name"] or "").strip(), email))
+    return sorted(seen.values())
+
+
+@app.route("/notifications/send", methods=["GET", "POST"])
+@admin_required
+def send_offers():
+    db = get_db()
+    recipients = _broadcast_recipients(db)
+    if request.method == "POST":
+        subject = request.form.get("subject", "").strip()
+        message = request.form.get("message", "").strip()
+        if not subject or not message:
+            flash("Subject and message are both needed.", "error")
+            return redirect(url_for("send_offers"))
+        if not recipients:
+            flash("No customer has an email address saved yet.", "error")
+            return redirect(url_for("send_offers"))
+        if len(recipients) > EMAIL_BROADCAST_CAP:
+            flash("Too many recipients (%d) — at most %d customers per send. Split the list and send in batches." % (len(recipients), EMAIL_BROADCAST_CAP), "error")
+            return redirect(url_for("send_offers"))
+        if not _smtp_configured(db):
+            flash("Email is not set up yet — add the SMTP details in Settings first.", "error")
+            return redirect(url_for("send_offers"))
+        shop_name = get_setting(db, "shop_name", "Sales & Inventory")
+        _host, _port, _user, _pw, _sec, sender, sender_name = _smtp_config(db)
+        messages = []
+        for name, email in recipients:
+            greet = name or "Customer"
+            html = ("<p>Namaste %s,</p><p>%s</p>"
+                    "<hr><p><small>%s<br>Reply to this email to stop these offers.</small></p>"
+                    % (_esc(greet), _esc(message).replace("\n", "<br>"), _esc(shop_name)))
+            text = ("Namaste %s,\n\n%s\n\n--\n%s\nReply to this email to stop these offers."
+                    % (greet, message, shop_name))
+            messages.append(_build_email(sender=sender, sender_name=sender_name, to_email=email,
+                                         to_name=name or "", subject=subject, html=html, text=text))
+        results = _smtp_send_many(db, messages)
+        sent = sum(1 for ok, _d in results if ok)
+        for (name, email), (ok, detail) in zip(recipients, results):
+            _log_email(db, "offer", email, subject, None, "sent" if ok else "failed", detail)
+        if sent == len(recipients):
+            flash("Offer sent to %d customers." % sent)
+        else:
+            flash("Offer sent to %d of %d customers — check the Email Log for failures." % (sent, len(recipients)), "error")
+        return redirect(url_for("send_offers"))
+    body = """
+<h2>Send Offers</h2>
+<p class="hint">Email an offer or festival notification to every customer with a saved email address. Each customer gets their own message — nobody sees anyone else's address.</p>
+<div class="panel"><h3>New Offer</h3>
+  <p class="hint">__COUNT__ customers have an email address. At most 100 per send — split into batches if there are more.</p>
+  <form method="post" action="/notifications/send"><div class="form-grid">
+    <div class="field"><label>Subject</label><input name="subject" placeholder="e.g. Diwali Offer — 20% off everything!" required></div>
+  </div>
+  <div class="field"><label>Message</label><textarea name="message" rows="6" placeholder="Write the offer here — Hindi or English." required style="width:100%"></textarea></div>
+  <button type="submit">Send to __COUNT__ Customers</button></form>
+</div>
+<p class="hint">Every mail ends with the shop name and "Reply to this email to stop these offers." Sends are listed in the <a href="/email-log">Email Log</a>.</p>
+""".replace("__COUNT__", str(len(recipients)))
+    return page("Send Offers", body, active="send_offers")
+
+
+@app.route("/email-log")
+@admin_required
+def email_log():
+    rows = get_db().execute(
+        "SELECT * FROM email_log ORDER BY id DESC LIMIT 200"
+    ).fetchall()
+    body_rows = "".join(
+        "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+        % (_fmt_date(r["created_on"]), _esc(r["kind"]), _esc(r["to_email"]), _esc(r["subject"] or "-"),
+           _esc(r["orderno"] or "-"), _esc(r["sent_by"] or "-"),
+           '<span class="badge badge-green">sent</span>' if r["status"] == "sent" else '<span class="badge badge-red">failed</span>',
+           _esc(r["detail"] or "-"))
+        for r in rows
+    )
+    body = """
+<h2>Email Log</h2>
+<p class="hint">Every invoice, offer and test email sent from the shop — newest first.</p>
+<div class="panel"><table><tr><th>Date</th><th>Kind</th><th>To</th><th>Subject</th><th>Order</th><th>By</th><th>Status</th><th>Detail</th></tr>%s</table></div>
+""" % (body_rows if body_rows else "<tr><td colspan='8' class='muted'>No emails sent yet.</td></tr>")
+    return page("Email Log", body, active="email_log")
 
 
 @app.route("/activity")
@@ -9860,6 +10335,34 @@ def settings():
                     return redirect(url_for("settings"))
                 set_setting(db, field, val)
         set_setting(db, "ai_keyless", "on" if request.form.get("ai_keyless") else "off")
+        smtp_host = request.form.get("smtp_host", "").strip()
+        smtp_port = request.form.get("smtp_port", "").strip()
+        smtp_user = request.form.get("smtp_user", "").strip()
+        smtp_sender = request.form.get("smtp_sender", "").strip()
+        smtp_sender_name = request.form.get("smtp_sender_name", "").strip()
+        smtp_security = request.form.get("smtp_security", "starttls").strip()
+        if smtp_port and not smtp_port.isdigit():
+            flash("SMTP port must be a number.", "error")
+            return redirect(url_for("settings"))
+        if smtp_sender and not _valid_email(smtp_sender):
+            flash("Sender email looks invalid.", "error")
+            return redirect(url_for("settings"))
+        if smtp_security not in ("starttls", "ssl"):
+            smtp_security = "starttls"
+        set_setting(db, "smtp_host", smtp_host or "smtp.gmail.com")
+        set_setting(db, "smtp_port", smtp_port or "587")
+        set_setting(db, "smtp_user", smtp_user)
+        set_setting(db, "smtp_sender", smtp_sender)
+        set_setting(db, "smtp_sender_name", smtp_sender_name)
+        set_setting(db, "smtp_security", smtp_security)
+        smtp_pw = request.form.get("smtp_password", "").strip()
+        if request.form.get("clear_smtp_password"):
+            set_setting(db, "smtp_password", "")
+        elif smtp_pw:
+            if len(smtp_pw) > 200 or any(c.isspace() for c in smtp_pw):
+                flash("That SMTP password looks invalid.", "error")
+                return redirect(url_for("settings"))
+            set_setting(db, "smtp_password", smtp_pw)
         db.commit()
         log_activity(db, "settings", "Updated shop settings (UPI ID %s)" % ("set" if upi_id else "cleared"))
         db.commit()
@@ -9884,14 +10387,58 @@ def settings():
     <div class="field"><label>Groq API key <span class="muted">(__GROQ_STATUS__)</span></label><input type="password" name="groq_api_key" autocomplete="off" placeholder="Paste to set or replace &mdash; free at console.groq.com"><label><input type="checkbox" name="clear_groq_api_key"> Remove saved key</label></div>
   </div>
   <label style="margin-top:6px"><input type="checkbox" name="ai_keyless" __KEYLESS__> Use the free keyless AI when no key works (questions about your shop totals are sent to a public free AI service; turn off to keep everything private)</label>
+  <h3 style="margin-top:22px">Email (SMTP)</h3>
+  <p class="hint" style="padding-left:0">Invoices and offer mails go through your mail account. Fill in your SMTP details — you type them here; they are stored only in this shop's database and the password is never shown again. If the test mail fails, SMTP may be blocked on this server.</p>
+  <div class="form-grid">
+    <div class="field"><label>SMTP host</label><input name="smtp_host" value="__SMTP_HOST__" placeholder="smtp.gmail.com"></div>
+    <div class="field"><label>SMTP port</label><input name="smtp_port" value="__SMTP_PORT__" placeholder="587" inputmode="numeric"></div>
+    <div class="field"><label>SMTP user</label><input name="smtp_user" value="__SMTP_USER__" placeholder="you@gmail.com" autocomplete="off"></div>
+    <div class="field"><label>SMTP password <span class="muted">(__SMTP_PW_STATUS__)</span></label><input type="password" name="smtp_password" autocomplete="off" placeholder="Paste to set or replace"><label><input type="checkbox" name="clear_smtp_password"> Remove saved password</label></div>
+    <div class="field"><label>Security</label><select name="smtp_security"><option value="starttls" __SEC_TLS__>STARTTLS (port 587)</option><option value="ssl" __SEC_SSL__>SSL (port 465)</option></select></div>
+    <div class="field"><label>Sender email</label><input name="smtp_sender" value="__SMTP_SENDER__" placeholder="you@gmail.com"></div>
+    <div class="field"><label>Sender name</label><input name="smtp_sender_name" value="__SMTP_SENDER_NAME__" placeholder="Shop name"></div>
+  </div>
   __ADMIN_NOTE__
   <button type="submit">Save Settings</button></form>
+</div>
+<div class="panel"><h3>Send a Test Email</h3>
+  <p class="hint">Sends a short test message to the address you type — this checks the SMTP connection, login and send in one go.</p>
+  <form method="post" action="/settings/test-email"><div class="form-grid">
+    <div class="field"><label>Send test to</label><input name="test_email" type="email" placeholder="you@example.com" required></div>
+  </div><button type="submit">Send Test Email</button></form>
 </div>
 """ .replace("__STATUS__", status).replace("__GEM_STATUS__", _key_status("gemini_api_key", GEMINI_API_KEY, db)) \
         .replace("__GROQ_STATUS__", _key_status("groq_api_key", GROQ_API_KEY, db)) \
         .replace("__KEYLESS__", "checked" if (AI_KEYLESS_ENV and get_setting(db, "ai_keyless") != "off") else "").replace("__SHOP__", _esc(shop_name)).replace("__UPI__", _esc(upi_id)) \
+        .replace("__SMTP_HOST__", _esc(get_setting(db, "smtp_host", "smtp.gmail.com"))).replace("__SMTP_PORT__", _esc(get_setting(db, "smtp_port", "587"))) \
+        .replace("__SMTP_USER__", _esc(get_setting(db, "smtp_user"))).replace("__SMTP_PW_STATUS__", _key_status("smtp_password", "", db)) \
+        .replace("__SEC_TLS__", "selected" if get_setting(db, "smtp_security", "starttls") != "ssl" else "").replace("__SEC_SSL__", "selected" if get_setting(db, "smtp_security", "starttls") == "ssl" else "") \
+        .replace("__SMTP_SENDER__", _esc(get_setting(db, "smtp_sender"))).replace("__SMTP_SENDER_NAME__", _esc(get_setting(db, "smtp_sender_name"))) \
         .replace("__ADMIN_NOTE__", "" if is_admin() else '<p class="hint">Only an admin can change settings.</p>')
     return page("Settings", body, active="settings")
+
+
+@app.route("/settings/test-email", methods=["POST"])
+@admin_required
+def settings_test_email():
+    db = get_db()
+    to_email = request.form.get("test_email", "").strip()
+    if not _valid_email(to_email):
+        flash("Enter a valid email address for the test.", "error")
+        return redirect(url_for("settings"))
+    if not _smtp_configured(db):
+        flash("Email is not set up yet — fill in the SMTP details above first.", "error")
+        return redirect(url_for("settings"))
+    shop_name = get_setting(db, "shop_name", "Sales & Inventory")
+    ok, detail = _send_email(db, to_email=to_email, to_name="", subject="Test email — %s" % shop_name,
+                             html="<p>This is a test email from %s. If you can read this, SMTP works.</p>" % _esc(shop_name),
+                             text="This is a test email from %s. If you can read this, SMTP works." % shop_name)
+    _log_email(db, "test", to_email, "Test email — %s" % shop_name, None, "sent" if ok else "failed", detail)
+    if ok:
+        flash("Test email sent to %s." % to_email)
+    else:
+        flash("Test email failed: %s" % detail, "error")
+    return redirect(url_for("settings"))
 
 
 @app.route("/profile", methods=["GET", "POST"])
@@ -9899,6 +10446,20 @@ def profile():
     u = current_user()
     db = get_db()
     if request.method == "POST":
+        if request.form.get("form") == "email":
+            if u["role"] != "customer":
+                flash("Only customer accounts set an email here.", "error")
+                return redirect(url_for("profile"))
+            email = request.form.get("email", "").strip() or None
+            if email and not _valid_email(email):
+                flash("That email address looks invalid.", "error")
+                return redirect(url_for("profile"))
+            if not _norm_phone(u["phone"]):
+                flash("No phone number on this account — ask the admin to add one.", "error")
+                return redirect(url_for("profile"))
+            _save_customer_email(db, u["name"], u["phone"], email)
+            flash("Email saved." if email else "Email removed.")
+            return redirect(url_for("profile"))
         current = request.form.get("current", "")
         new = request.form.get("new", "")
         confirm = request.form.get("confirm", "")
@@ -9929,6 +10490,18 @@ def profile():
         "staff": "Can add/edit and record sales — cannot delete records or see cost prices.",
         "customer": "Shop user — management actions are limited.",
     }.get(u["role"], "")
+    # Customers see their real (customers-table) email, not the synthetic
+    # phone@customer.local login id.
+    cust_email = _customer_email_by_phone(db, u["phone"]) if u["role"] == "customer" else ""
+    display_email = cust_email or (u["email"] if u["role"] != "customer" else "—")
+    email_panel = """
+<div class="panel"><h3>Email for Invoices &amp; Offers</h3>
+  <p class="hint">Your bills and shop offers go to this address.</p>
+  <form method="post" action="/profile"><input type="hidden" name="form" value="email"><div class="form-grid">
+    <div class="field"><label>Email</label><input name="email" type="email" value="__CUST_EMAIL__" placeholder="you@example.com"></div>
+  </div><button type="submit">Save Email</button></form>
+</div>
+""".replace("__CUST_EMAIL__", _esc(cust_email)) if u["role"] == "customer" else ""
     body = """
 <h2>Profile</h2>
 <p class="hint">Your signed-in account.</p>
@@ -9941,14 +10514,16 @@ def profile():
   <dt>Theme</dt><dd>Use the sun/moon toggle in the topbar — saved on this device.</dd>
   <dt>Joined</dt><dd>__JOINED__</dd>
 </dl></div>
+__EMAIL_PANEL__
 <div class="panel"><h3>Change Password</h3>
-  <form method="post" action="/profile"><div class="form-grid">
+  <form method="post" action="/profile"><input type="hidden" name="form" value="password"><div class="form-grid">
     <div class="field"><label>Current password</label><input type="password" name="current" required autocomplete="current-password"></div>
     <div class="field"><label>New password</label><input type="password" name="new" required minlength="6" autocomplete="new-password"></div>
     <div class="field"><label>Confirm new password</label><input type="password" name="confirm" required minlength="6" autocomplete="new-password"></div>
   </div><button type="submit">Change Password</button></form>
 </div>
-""" .replace("__NAME__", _esc(u["name"])).replace("__EMAIL__", _esc(u["email"])) \
+""" .replace("__NAME__", _esc(u["name"])).replace("__EMAIL__", _esc(display_email)) \
+        .replace("__EMAIL_PANEL__", email_panel) \
         .replace("__PHONE__", _esc(u["phone"] or "-")) \
         .replace("__ROLE__", _esc(u["role"])).replace("__DESC__", role_desc) \
         .replace("__JOINED__", _fmt_date(u["created_on"] or ""))

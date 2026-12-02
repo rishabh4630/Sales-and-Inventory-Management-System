@@ -320,9 +320,9 @@ class PinRouteTests(unittest.TestCase):
     def test_route_count(self):
         # 60 @app.route decorators + Flask's automatic static route
         # = 61 url_map rules, + 5 role-based-login routes (2 Dec 2026)
-        # = 76.
+        # + 4 email routes (2 Dec 2026) = 80.
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 76)
+        self.assertEqual(len(rules), 80)
 
 
 if __name__ == "__main__":

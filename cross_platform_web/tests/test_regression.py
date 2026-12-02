@@ -90,7 +90,7 @@ def first_orderno():
 class RouteInventoryTests(unittest.TestCase):
     def test_route_count_61(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 76)
+        self.assertEqual(len(rules), 80)
 
     def test_no_duplicate_rules(self):
         seen = set()
@@ -113,6 +113,7 @@ class RouteInventoryTests(unittest.TestCase):
             "product_labels", "delivery_receipt", "assistant",
             "api_ai_chat", "api_ai_describe",
             "login", "logout", "register", "add_user", "set_user_password",
+            "invoice_email", "send_offers", "email_log", "settings_test_email",
         ]:
             self.assertIn(ep, eps, "missing endpoint %s" % ep)
 
