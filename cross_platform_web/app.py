@@ -2282,6 +2282,11 @@ _BODY_HI = {
     "Register with your mobile number to see your orders and bills. Your details stay private to your account.": "अपने मोबाइल नंबर से रजिस्टर करें — अपने ऑर्डर और बिल देखें। आपकी जानकारी सिर्फ आपके खाते तक रहती है।",
     "<h3>Customer Registration</h3>": "<h3>ग्राहक पंजीकरण</h3>",
     "<label>Name</label>": "<label>नाम</label>",
+    "<label>Name <span class=\"req\">*</span></label>": "<label>नाम <span class=\"req\">*</span></label>",
+    "<label>Phone <span class=\"req\">*</span></label>": "<label>फ़ोन <span class=\"req\">*</span></label>",
+    "<label>Date of Joining <span class=\"req\">*</span></label>": "<label>शामिल होने की तारीख <span class=\"req\">*</span></label>",
+    "<label>Basic Salary (&#8377;) <span class=\"req\">*</span></label>": "<label>मूल वेतन (&#8377;) <span class=\"req\">*</span></label>",
+    "<label>Aadhar Card <span class=\"req\">*</span></label>": "<label>आधार कार्ड <span class=\"req\">*</span></label>",
     ">Create Account</button>": ">खाता बनाएं</button>",
     '>Already have an account? <a href="/login">': '>पहले से खाता है? <a href="/login">',
     ">Log in</a>": ">लॉग इन करें</a>",
@@ -2589,6 +2594,7 @@ button:hover, .btn:hover { filter: brightness(1.06); transform: translateY(-1px)
 }
 label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-soft); margin-bottom: 6px; }
 label input { margin-top: 6px; width: 100%; }
+.req { color: #dc2626; }
 .flash { padding: 12px 14px; border-radius: 12px; font-size: 14px; margin-bottom: 16px; background: #eff6ff; color: #1e40af; border: 1px solid #dbeafe; border-left: 4px solid var(--brand-1); }
 .flash.error { background: #fef2f2; color: #991b1b; border-color: #fee2e2; border-left-color: #dc2626; }
 .att-banner { padding: 12px 14px; border-radius: 12px; font-size: 15px; font-weight: 600; margin-bottom: 16px; background: #fef2f2; color: #991b1b; border: 1px solid #fee2e2; border-left: 4px solid #dc2626; }
@@ -7182,15 +7188,15 @@ def employees():
 <p class="hint">Staff working at the shop.</p>
 <div class="panel">
   <form method="post" action="/employees" enctype="multipart/form-data"><div class="form-grid">
-    <div class="field"><label>Name</label><input name="ename" placeholder="e.g. Amit Kumar" required></div>
+    <div class="field"><label>Name <span class="req">*</span></label><input name="ename" placeholder="e.g. Amit Kumar" required></div>
     <div class="field"><label>Address</label><input name="eadd" placeholder="e.g. Lucknow"></div>
-    <div class="field"><label>Phone</label><input name="pno" placeholder="98765 43210" required></div>
-    <div class="field"><label>Date of Joining</label><input name="doj" type="date" required></div>
-    <div class="field"><label>Basic Salary (&#8377;)</label><input name="basic" type="number" step="0.01" min="0.01" placeholder="18000" required></div>
+    <div class="field"><label>Phone <span class="req">*</span></label><input name="pno" placeholder="98765 43210" required></div>
+    <div class="field"><label>Date of Joining <span class="req">*</span></label><input name="doj" type="date" required></div>
+    <div class="field"><label>Basic Salary (&#8377;) <span class="req">*</span></label><input name="basic" type="number" step="0.01" min="0.01" placeholder="18000" required></div>
     <div class="field"><label>Email Address</label><input name="email" type="email" placeholder="e.g. amit@shop.com"></div>
     <div class="field"><label>Shift Timing</label><input name="shift" list="shiftOptions" placeholder="e.g. 9 AM – 6 PM"><datalist id="shiftOptions"><option value="9 AM – 6 PM"><option value="10 AM – 7 PM"><option value="12 PM – 9 PM"></datalist></div>
     <div class="field"><label>Profile Photo</label><input name="photo" type="file" accept=".jpg,.jpeg,.png"></div>
-    <div class="field"><label>Aadhar Card</label><input name="aadhar" type="file" accept=".jpg,.jpeg,.png" required></div>
+    <div class="field"><label>Aadhar Card <span class="req">*</span></label><input name="aadhar" type="file" accept=".jpg,.jpeg,.png" required></div>
   </div><button type="submit">Add Employee</button></form>
 </div>
 <div class="panel"><table><tr><th>ID</th><th>Photo</th><th>Name</th><th>Email</th><th>Phone</th><th>Address</th><th>Joined</th><th>Shift</th><th>Basic</th><th>Aadhar</th><th></th></tr>%s</table></div>

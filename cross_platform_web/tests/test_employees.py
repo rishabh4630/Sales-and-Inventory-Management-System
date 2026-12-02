@@ -670,5 +670,72 @@ class EmployeeValidationTests(unittest.TestCase):
         self.assertIn('name="basic" type="number" step="0.01" min="0.01" placeholder="18000" required', b)
 
 
+class MandatoryStarTests(unittest.TestCase):
+    """Red star on the mandatory field labels only: Name, Phone, Date
+    of Joining, Basic Salary, Aadhar Card. The four optional fields
+    (Email, Address, Shift Timing, Profile Photo) show no star. The
+    star survives the Hindi translation (the _BODY_HI entries carry
+    the same span), so it is checked in both languages.
+    """
+    MANDATORY = (
+        "Name",
+        "Phone",
+        "Date of Joining",
+        "Basic Salary (&#8377;)",
+        "Aadhar Card",
+    )
+    OPTIONAL = ("Address", "Email Address", "Shift Timing", "Profile Photo")
+    MANDATORY_HI = (
+        "नाम",
+        "फ़ोन",
+        "शामिल होने की तारीख",
+        "मूल वेतन (&#8377;)",
+        "आधार कार्ड",
+    )
+
+    def setUp(self):
+        self.c = make_client()
+        _wipe_employees()
+
+    def test_mandatory_labels_have_red_star(self):
+        r = self.c.get("/employees")
+        self.assertEqual(r.status_code, 200)
+        b = r.get_data(as_text=True)
+        # The red-star class itself is in the page stylesheet.
+        self.assertIn(".req { color: #dc2626; }", b)
+        for label in self.MANDATORY:
+            self.assertIn(
+                '<label>%s <span class="req">*</span></label>' % label, b
+            )
+        # Exactly five stars on the whole form -- one per mandatory
+        # field, none anywhere else.
+        self.assertEqual(b.count('<span class="req">*</span>'), 5)
+
+    def test_optional_labels_have_no_star(self):
+        r = self.c.get("/employees")
+        b = r.get_data(as_text=True)
+        for label in self.OPTIONAL:
+            self.assertIn("<label>%s</label>" % label, b)
+            self.assertNotIn(
+                '<label>%s <span class="req">*</span></label>' % label, b
+            )
+
+    def test_hindi_starred_labels(self):
+        self.c.get("/lang/hi")
+        r = self.c.get("/employees")
+        self.assertEqual(r.status_code, 200)
+        b = r.get_data(as_text=True)
+        for label in self.MANDATORY_HI:
+            self.assertIn(
+                '<label>%s <span class="req">*</span></label>' % label, b
+            )
+        self.assertEqual(b.count('<span class="req">*</span>'), 5)
+        # No English starred label survives the translation.
+        for label in self.MANDATORY:
+            self.assertNotIn(
+                '<label>%s <span class="req">*</span></label>' % label, b
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
