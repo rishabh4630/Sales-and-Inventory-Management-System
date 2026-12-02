@@ -7352,7 +7352,7 @@ def billing():
         if discount < 0 or discount > subtotal:
             flash("Discount 0 se %s ke beech hona chahiye." % _rs(subtotal), "error")
             return redirect(url_for("billing"))
-        if method not in ("Cash", "UPI", "Card"):
+        if method not in ("Cash", "UPI", "QR", "Card"):
             flash("Payment method galat hai.", "error")
             return redirect(url_for("billing"))
         # Everything is valid -- create the bill.
@@ -7481,7 +7481,7 @@ def billing():
   </dl>
   <div class="form-grid">
     <div class="field"><label>Discount (₹)</label><input name="discount" id="billDiscount" type="number" step="0.01" min="0" value="0"></div>
-    <div class="field"><label>Payment Method</label><select name="method" id="billMethod"><option>Cash</option><option>UPI</option><option>Card</option></select></div>
+    <div class="field"><label>Payment Method</label><select name="method" id="billMethod"><option>Cash</option><option>UPI</option><option>QR</option><option>Card</option></select></div>
   </div>
   <div id="billUpiQrBlock" style="display:none;text-align:center;margin-top:14px;padding:14px;border:1px dashed var(--line);border-radius:12px">
     <div id="billUpiQr" style="display:inline-block"></div>
@@ -7534,15 +7534,17 @@ __SCAN_UI__
     updateUpiQr(total);
     return { subtotal: subtotal, discount: discount, taxable: taxable, total: total, count: count };
   }
-  // UPI payment QR: shown only when method is UPI, a UPI ID is saved
-  // and the live total is above 0. The link carries the CURRENT total
+  // UPI payment QR: shown only when method is UPI or QR, a UPI ID is saved
+  // and the live total is above 0. QR is the same UPI QR (same upi://pay
+  // link, live total) -- a customer scans it and pays; it does NOT verify
+  // payment or mark the bill paid. The link carries the CURRENT total
   // (incl. GST, after discount), so every cart/discount/method change
   // re-renders it via totals(). Brevo-style fallback: if the QR lib
   // did not load, show the UPI ID + amount + link as plain text.
   function updateUpiQr(total) {
     if (qrBlock) qrBlock.style.display = 'none';
     if (qrHint) qrHint.style.display = 'none';
-    if (!methodSelect || methodSelect.value !== 'UPI') return;
+    if (!methodSelect || (methodSelect.value !== 'UPI' && methodSelect.value !== 'QR')) return;
     var upiId = (UPI && UPI.upi_id) || '';
     if (!upiId) { if (qrHint) qrHint.style.display = ''; return; }
     if (!(total > 0)) return;
@@ -10213,7 +10215,7 @@ __PAYS__
   <form method="post" action="/customers"><div class="form-grid">
     <div class="field"><label>Customer</label><select name="c_name">__OPTS__</select></div>
     <div class="field"><label>Amount (&#8377;)</label><input name="amount" type="number" step="0.01" min="0" required></div>
-    <div class="field"><label>Method</label><select name="method"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option></select></div>
+    <div class="field"><label>Method</label><select name="method"><option>Cash</option><option>UPI</option><option>QR</option><option>Card</option><option>Bank Transfer</option></select></div>
     <div class="field"><label>Date</label><input name="pay_date" type="date" value="__TODAY__"></div>
     <div class="field"><label>Order (optional)</label><input name="orderno" placeholder="e.g. SO-101"></div>
     <div class="field"><label>Note</label><input name="note" placeholder="e.g. Partial payment"></div>

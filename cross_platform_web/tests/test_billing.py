@@ -363,7 +363,7 @@ def _upi_json_from_page(h):
 
 
 class BillingUpiQrTests(unittest.TestCase):
-    """Bill Summary UPI QR: shown only for UPI method with a saved UPI
+    """Bill Summary UPI QR: shown only for UPI or QR method with a saved UPI
     ID; hint instead when no UPI ID is saved."""
 
     def setUp(self):
@@ -438,6 +438,115 @@ class BillingUpiQrTests(unittest.TestCase):
         self.assertIn("correctLevel: QRCode.CorrectLevel.M", js)
         # No-QRCode fallback shows the UPI ID + amount as plain text.
         self.assertIn("if (!window.QRCode)", js)
+
+
+class BillingQrMethodTests(unittest.TestCase):
+    """QR as its own payment method: billing select + validation + the
+    same UPI QR shown for QR as for UPI, Record Payment accepts QR."""
+
+    def setUp(self):
+        db = _db()
+        self._prev_upi = appmod.get_setting(db, "upi_id")
+        self._prev_shop = appmod.get_setting(db, "shop_name")
+        db.close()
+        self.c = make_client()
+        _set_stock("P001", 10)
+
+    def tearDown(self):
+        db = _db()
+        for key, prev in (("upi_id", self._prev_upi),
+                          ("shop_name", self._prev_shop)):
+            if prev:
+                appmod.set_setting(db, key, prev)
+            else:
+                db.execute("DELETE FROM settings WHERE key=?", (key,))
+        db.commit()
+        db.close()
+
+    def _set_upi(self, upi_id, shop_name="Test Shop"):
+        db = _db()
+        appmod.set_setting(db, "upi_id", upi_id)
+        appmod.set_setting(db, "shop_name", shop_name)
+        db.commit()
+        db.close()
+
+    def _bill_js(self):
+        h = self.c.get("/billing").get_data(as_text=True)
+        scripts = re.findall(r"<script>(.*?)</script>", h, re.S)
+        bill_js = [s for s in scripts if "billSearch" in s]
+        self.assertEqual(len(bill_js), 1)
+        return h, bill_js[0]
+
+    def test_billing_select_has_qr_option_in_order(self):
+        h = self.c.get("/billing").get_data(as_text=True)
+        self.assertEqual(self.c.get("/billing").status_code, 200)
+        m = re.search(r'<select name="method" id="billMethod">(.*?)</select>', h, re.S)
+        self.assertIsNotNone(m, "billMethod select missing")
+        opts = re.findall(r"<option>(.*?)</option>", m.group(1))
+        self.assertEqual(opts, ["Cash", "UPI", "QR", "Card"])
+
+    def test_qr_bill_saves_with_method_qr(self):
+        r = post_bill(self.c, [("P001", 1)], name="QR Bill Test", method="QR")
+        self.assertEqual(r.status_code, 302)
+        orderno = r.headers["Location"].rsplit("/", 1)[-1]
+        db = _db()
+        row = db.execute(
+            "SELECT method FROM payments WHERE orderno=? ORDER BY id DESC LIMIT 1",
+            (orderno,)).fetchone()
+        db.close()
+        self.assertIsNotNone(row, "no payment row for QR bill %s" % orderno)
+        self.assertEqual(row[0], "QR")
+
+    def test_qr_bill_invoice_shows_same_upi_qr(self):
+        self._set_upi("shop@okhdfcbank")
+        _, price, _name = _stock("P001")
+        r = post_bill(self.c, [("P001", 2)], name="QR Invoice Test", method="QR")
+        self.assertEqual(r.status_code, 302)
+        orderno = r.headers["Location"].rsplit("/", 1)[-1]
+        math = appmod._invoice_math(price, 2, 0.0)
+        h = self.c.get("/invoice/%s" % orderno).get_data(as_text=True)
+        self.assertEqual(self.c.get("/invoice/%s" % orderno).status_code, 200)
+        # Same scannable QR as a UPI bill: upi://pay link with the live
+        # invoice total, rendered by the invoice's QR block (not method-gated).
+        self.assertIn("qr-lg", h)
+        self.assertIn("upi://pay?pa=shop%40okhdfcbank", h)
+        # The link is HTML-escaped in the page (& -> &amp;).
+        self.assertIn("&amp;am=%.2f&amp;cu=INR" % math["total"], h)
+        self.assertIn(appmod._rs(math["total"]), h)
+
+    def test_record_payment_form_and_post_accept_qr(self):
+        # The Record Payment select offers QR too.
+        h = self.c.get("/customers").get_data(as_text=True)
+        self.assertEqual(self.c.get("/customers").status_code, 200)
+        m = re.search(r'<select name="method">(.*?)</select>', h, re.S)
+        self.assertIsNotNone(m, "record-payment method select missing")
+        opts = re.findall(r"<option>(.*?)</option>", m.group(1))
+        self.assertEqual(opts, ["Cash", "UPI", "QR", "Card", "Bank Transfer"])
+        # ... and a QR payment records with method "QR".
+        post_bill(self.c, [("P001", 1)], name="QR Pay Test", method="Cash")
+        r = self.c.post("/customers", data={
+            "c_name": "QR Pay Test", "amount": "50", "method": "QR",
+            "pay_date": "2026-12-02", "orderno": "", "note": "QR test",
+        })
+        self.assertEqual(r.status_code, 302)
+        db = _db()
+        row = db.execute(
+            "SELECT method, amount FROM payments WHERE c_name=? ORDER BY id DESC LIMIT 1",
+            ("QR Pay Test",)).fetchone()
+        db.close()
+        self.assertIsNotNone(row, "no payment row recorded")
+        self.assertEqual(row[0], "QR")
+        self.assertEqual(row[1], 50.0)
+
+    def test_qr_shows_hint_without_upi_id_not_a_crash(self):
+        self._set_upi("")
+        h, js = self._bill_js()
+        self.assertEqual(self.c.get("/billing").status_code, 200)
+        # QR is gated by the same conditions as UPI: no UPI ID -> the
+        # hint, never a QR block or a crash.
+        self.assertIn("methodSelect.value !== 'QR'", js)
+        self.assertIn('id="billUpiQrHint"', h)
+        self.assertIn("UPI ID Settings mein daalein", h)
 
 
 class BillingValidationTests(unittest.TestCase):
