@@ -302,6 +302,9 @@ def _migrate(db):
         # Email (Dec 2026): customers.email is where invoices and offer
         # mails go, looked up by the order's phone number.
         "customers": [("email", "TEXT")],
+        # Employee fields (Dec 2026): email + shift timing + profile
+        # photo (photo stores the /static/emp_photos/<empid>.<ext> URL).
+        "employees": [("email", "TEXT"), ("shift", "TEXT"), ("photo", "TEXT")],
     }
     for tbl, additions in wanted.items():
         have = cols.get(tbl, set())
@@ -6989,9 +6992,34 @@ def employees():
         except ValueError:
             flash("Basic salary must be a number.", "error")
             return redirect(url_for("employees"))
+        email = request.form.get("email", "").strip() or None
+        if email and not _valid_email(email):
+            flash("That email address looks invalid.", "error")
+            return redirect(url_for("employees"))
+        shift = request.form.get("shift", "").strip() or None
         empid = _next_id(db, "employees", "empid", "E", 2)
+        # Profile photo (optional): JPG/PNG only, max 2 MB, stored under
+        # static/emp_photos/<empid>.<ext> and served by Flask's static
+        # route. Invalid file -> nothing is saved.
+        photo_url = None
+        photo = request.files.get("photo")
+        if photo is not None and (photo.filename or "").strip():
+            ext = photo.filename.rsplit(".", 1)[-1].lower() if "." in photo.filename else ""
+            if ext not in ("jpg", "jpeg", "png"):
+                flash("Profile photo must be a JPG or PNG image.", "error")
+                return redirect(url_for("employees"))
+            data = photo.read()
+            if len(data) > 2 * 1024 * 1024:
+                flash("Profile photo must be under 2 MB.", "error")
+                return redirect(url_for("employees"))
+            photo_dir = os.path.join(app.static_folder, "emp_photos")
+            os.makedirs(photo_dir, exist_ok=True)
+            fname = "%s.%s" % (empid, ext)
+            with open(os.path.join(photo_dir, fname), "wb") as fh:
+                fh.write(data)
+            photo_url = "/static/emp_photos/" + fname
         db.execute(
-            "INSERT INTO employees (empid, ename, eadd, pno, doj, basic) VALUES (?,?,?,?,?,?)",
+            "INSERT INTO employees (empid, ename, eadd, pno, doj, basic, email, shift, photo) VALUES (?,?,?,?,?,?,?,?,?)",
             (
                 empid,
                 ename,
@@ -6999,6 +7027,9 @@ def employees():
                 request.form.get("pno", "").strip() or None,
                 request.form.get("doj", "").strip() or None,
                 basic,
+                email,
+                shift,
+                photo_url,
             ),
         )
         db.commit()
@@ -7008,16 +7039,19 @@ def employees():
         return redirect(url_for("employees"))
     rows = db.execute("SELECT * FROM employees ORDER BY empid").fetchall()
     body_rows = "".join(
-        "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
+        "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
         "<td><form method='post' action='/employees/delete/%s' style='display:inline'>"
         "<button type='submit' class='btn-small btn-danger' onclick=\"return confirm('Delete this employee?')\">Delete</button>"
         "</form></td></tr>"
         % (
             _esc(r["empid"]),
+            ('<img src="%s" alt="" style="width:48px;height:48px;object-fit:cover;border-radius:6px">' % _esc(r["photo"])) if r["photo"] else "-",
             _esc(r["ename"]),
-            _esc(r["eadd"] or "-"),
+            _esc(r["email"] or "-"),
             _esc(r["pno"] or "-"),
+            _esc(r["eadd"] or "-"),
             _fmt_date(r["doj"]),
+            _esc(r["shift"] or "-"),
             _rs(r["basic"]) if r["basic"] else "-",
             _esc(r["empid"]),
         )
@@ -7027,16 +7061,19 @@ def employees():
 <h2>Employee Details</h2>
 <p class="hint">Staff working at the shop.</p>
 <div class="panel">
-  <form method="post" action="/employees"><div class="form-grid">
+  <form method="post" action="/employees" enctype="multipart/form-data"><div class="form-grid">
     <div class="field"><label>Name</label><input name="ename" placeholder="e.g. Amit Kumar" required></div>
     <div class="field"><label>Address</label><input name="eadd" placeholder="e.g. Lucknow"></div>
     <div class="field"><label>Phone</label><input name="pno" placeholder="98765 43210"></div>
     <div class="field"><label>Date of Joining</label><input name="doj" type="date"></div>
     <div class="field"><label>Basic Salary (&#8377;)</label><input name="basic" type="number" step="0.01" min="0" placeholder="18000"></div>
+    <div class="field"><label>Email Address</label><input name="email" type="email" placeholder="e.g. amit@shop.com"></div>
+    <div class="field"><label>Shift Timing</label><input name="shift" placeholder="e.g. 9 AM – 6 PM"></div>
+    <div class="field"><label>Profile Photo</label><input name="photo" type="file" accept=".jpg,.jpeg,.png"></div>
   </div><button type="submit">Add Employee</button></form>
 </div>
-<div class="panel"><table><tr><th>ID</th><th>Name</th><th>Address</th><th>Phone</th><th>Joined</th><th>Basic</th><th></th></tr>%s</table></div>
-""" % (body_rows if body_rows else "<tr><td colspan='7' class='muted'>No employees yet.</td></tr>")
+<div class="panel"><table><tr><th>ID</th><th>Photo</th><th>Name</th><th>Email</th><th>Phone</th><th>Address</th><th>Joined</th><th>Shift</th><th>Basic</th><th></th></tr>%s</table></div>
+""" % (body_rows if body_rows else "<tr><td colspan='10' class='muted'>No employees yet.</td></tr>")
     return page("Employees", body, active="employees")
 
 
@@ -7046,9 +7083,18 @@ def delete_employee(empid):
         flash("Only an admin can delete records.", "error")
         return redirect(url_for("employees"))
     db = get_db()
-    row = db.execute("SELECT ename FROM employees WHERE empid=?", (empid,)).fetchone()
+    row = db.execute("SELECT ename, photo FROM employees WHERE empid=?", (empid,)).fetchone()
     db.execute("DELETE FROM employees WHERE empid=?", (empid,))
     db.commit()
+    # Best effort: remove the employee's photo file too. Never fail the
+    # delete if the file is already gone.
+    if row and row["photo"]:
+        try:
+            _photo_path = os.path.join(app.static_folder, "emp_photos", os.path.basename(row["photo"]))
+            if os.path.isfile(_photo_path):
+                os.remove(_photo_path)
+        except OSError:
+            pass
     log_activity(db, "delete", "Deleted employee %s (%s)" % (empid, row["ename"] if row else "?"))
     db.commit()
     flash("Employee deleted.")
