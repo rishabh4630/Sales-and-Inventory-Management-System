@@ -120,22 +120,23 @@ def post_bill(c, lines, name="Bill Test", phone="98765 43210", discount="0", met
 class BillingRouteTests(unittest.TestCase):
     def test_route_inventory_has_billing(self):
         rules = [str(r) for r in appmod.app.url_map.iter_rules()]
-        self.assertEqual(len(rules), 71, "71 url_map rules expected")
+        self.assertEqual(len(rules), 76, "76 url_map rules expected")
         self.assertIn("/billing", rules)
         endpoints = {r.endpoint for r in appmod.app.url_map.iter_rules()}
         self.assertIn("billing", endpoints)
 
-    def test_anonymous_get_open(self):
-        # No login since 1 Dec 2026: billing loads directly.
+    def test_anonymous_get_redirects_to_login(self):
+        # Role-based login since 2 Dec 2026: anonymous billing -> /login.
         r = appmod.app.test_client().get("/billing")
-        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].endswith("/login"))
 
-    def test_anonymous_post_open(self):
+    def test_anonymous_post_redirects_to_login(self):
         r = appmod.app.test_client().post("/billing", data={
             "c_name": "X", "p_id": "P001", "qty": "1", "discount": "0",
         })
         self.assertEqual(r.status_code, 302)
-        self.assertNotIn("/login", r.headers.get("Location", ""))
+        self.assertTrue(r.headers["Location"].endswith("/login"))
 
     def test_page_renders(self):
         c = make_client()

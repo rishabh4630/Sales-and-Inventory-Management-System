@@ -13,8 +13,25 @@ import app as appmod  # noqa: E402
 
 class ScanAddTests(unittest.TestCase):
     def setUp(self):
+        # Role-based login (2 Dec 2026): a bare test_client() is
+        # anonymous and redirects to /login, so log in as admin.
         self.c = appmod.app.test_client()
         self.c.get("/")  # init DB
+        db = sqlite3.connect(os.path.join(WORK, "inventory.db"))
+        db.execute(
+            "INSERT OR IGNORE INTO users (name, email, role, created_on)"
+            " VALUES (?,?,?,?)",
+            ("Test Admin", "admin@test.local", "admin", "2026-11-29"),
+        )
+        db.commit()
+        uid = db.execute(
+            "SELECT id FROM users WHERE email='admin@test.local'"
+        ).fetchone()[0]
+        db.close()
+        with self.c.session_transaction() as s:
+            s["user_id"] = uid
+            s["user_name"] = "Test Admin"
+            s["user_email"] = "admin@test.local"
         self.db = sqlite3.connect(os.path.join(WORK, "inventory.db"))
         self.db.row_factory = sqlite3.Row
 

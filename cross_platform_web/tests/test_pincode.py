@@ -222,11 +222,12 @@ class PinRouteTests(unittest.TestCase):
             self.assertEqual(r.status_code, 200)
             self.assertTrue(r.get_json()["found"])
 
-    def test_open_without_login(self):
-        # No login since 1 Dec 2026: the lookup runs for anyone.
+    def test_requires_login(self):
+        # Role-based login since 2 Dec 2026: anonymous lookup -> /login.
         anon = appmod.app.test_client()
         r = anon.get("/api/pincode/226001")
-        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].endswith("/login"))
 
     def test_frontend_customers_page(self):
         h = self.c.get("/customers").get_data(as_text=True)
@@ -318,9 +319,10 @@ class PinRouteTests(unittest.TestCase):
 
     def test_route_count(self):
         # 60 @app.route decorators + Flask's automatic static route
-        # = 61 url_map rules.
+        # = 61 url_map rules, + 5 role-based-login routes (2 Dec 2026)
+        # = 76.
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 71)
+        self.assertEqual(len(rules), 76)
 
 
 if __name__ == "__main__":

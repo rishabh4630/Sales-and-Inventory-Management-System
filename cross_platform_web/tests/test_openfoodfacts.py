@@ -203,11 +203,12 @@ class OffRouteTests(unittest.TestCase):
                 self.assertEqual(r.status_code, 200, "code=%r" % good)
                 self.assertTrue(r.get_json()["found"])
 
-    def test_open_without_login(self):
-        # No login since 1 Dec 2026: the lookup runs for anyone.
+    def test_requires_login(self):
+        # Role-based login since 2 Dec 2026: anonymous lookup -> /login.
         anon = appmod.app.test_client()
         r = anon.get("/api/product/openfoodfacts?code=3017620422003")
-        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].endswith("/login"))
 
     def test_frontend_products_page(self):
         h = self.c.get("/products").get_data(as_text=True)
@@ -235,7 +236,7 @@ class OffRouteTests(unittest.TestCase):
 
     def test_route_count(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 71)
+        self.assertEqual(len(rules), 76)
 
 
 if __name__ == "__main__":

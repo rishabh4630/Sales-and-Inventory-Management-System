@@ -192,21 +192,24 @@ class AiEndpointTests(unittest.TestCase):
         appmod.GEMINI_API_KEY = self._gemini
         appmod.GROQ_API_KEY = self._groq
 
-    def test_chat_open_without_login(self):
-        # No login since 1 Dec 2026: anonymous chat reaches the endpoint
-        # (no key configured here, so it answers no_key, not a redirect).
+    def test_chat_requires_login(self):
+        # Role-based login since 2 Dec 2026: anonymous chat is sent to
+        # /login; a logged-in user with no key gets the no_key answer.
         appmod.GEMINI_API_KEY = ""
         appmod.GROQ_API_KEY = ""
         anon = appmod.app.test_client()
         r = anon.post("/api/ai/chat", json={"message": "hi"})
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].endswith("/login"))
+        r = self.c.post("/api/ai/chat", json={"message": "hi"})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.get_json().get("error"), "no_key")
 
-    def test_assistant_page_open_without_login(self):
+    def test_assistant_page_requires_login(self):
         anon = appmod.app.test_client()
         r = anon.get("/assistant")
-        self.assertEqual(r.status_code, 200)
-        self.assertIn("AI Assistant", r.get_data(as_text=True))
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].endswith("/login"))
 
     def test_assistant_page_loads_without_key_and_explains(self):
         appmod.GEMINI_API_KEY = ""

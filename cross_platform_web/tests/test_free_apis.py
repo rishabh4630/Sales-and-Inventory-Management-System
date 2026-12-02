@@ -25,9 +25,32 @@ class FakeResp:
 POLL_OK = {"choices": [{"message": {"content": "- Reorder rice first\n- Sell soap offers"}}]}
 
 
+def _admin_client():
+    """Logged-in admin client. Role-based login (2 Dec 2026) means a bare
+    test_client() is anonymous and redirects to /login."""
+    c = appmod.app.test_client()
+    c.get("/")  # first request creates the DB tables
+    db = appmod.sqlite3.connect(os.path.join(WORK, "inventory.db"))
+    db.execute(
+        "INSERT OR IGNORE INTO users (name, email, role, created_on)"
+        " VALUES (?,?,?,?)",
+        ("Test Admin", "admin@test.local", "admin", "2026-11-29"),
+    )
+    db.commit()
+    uid = db.execute(
+        "SELECT id FROM users WHERE email='admin@test.local'"
+    ).fetchone()[0]
+    db.close()
+    with c.session_transaction() as s:
+        s["user_id"] = uid
+        s["user_name"] = "Test Admin"
+        s["user_email"] = "admin@test.local"
+    return c
+
+
 class FreeApiTests(unittest.TestCase):
     def setUp(self):
-        self.c = appmod.app.test_client()
+        self.c = _admin_client()
         self._saved = (appmod.GEMINI_API_KEY, appmod.GROQ_API_KEY, appmod.AI_KEYLESS_ENV)
         appmod.GEMINI_API_KEY = appmod.GROQ_API_KEY = ""
         appmod.AI_KEYLESS_ENV = True
@@ -83,7 +106,18 @@ class FreeApiTests(unittest.TestCase):
     def test_holidays_fail_gracefully(self):
         appmod._HOLIDAY_CACHE.update(at=0.0, rows=[])
         with mock.patch.object(appmod.urllib.request, "urlopen", side_effect=OSError("offline")):
-            self.assertEqual(self.c.get("/api/holidays").get_json(), {"holidays": []})
+            d = self.c.get("/api/holidays").get_json()
+        # Nager.Date has no India data, so the built-in fixed-date list is used.
+        self.assertTrue(d["holidays"])
+        self.assertTrue(all(h["name"] in {"New Year's Day", "Republic Day", "Labour Day",
+                                           "Independence Day", "Gandhi Jayanti", "Children's Day",
+                                           "Christmas Day"} for h in d["holidays"]))
+
+    def test_holidays_empty_api_uses_builtin_list(self):
+        appmod._HOLIDAY_CACHE.update(at=0.0, rows=[])
+        with mock.patch.object(appmod.urllib.request, "urlopen", return_value=FakeResp([])):
+            d = self.c.get("/api/holidays").get_json()
+        self.assertTrue(d["holidays"])
 
     def test_pages_have_ai_widgets(self):
         self.assertIn("aiInsightBtn", self.c.get("/").get_data(as_text=True))

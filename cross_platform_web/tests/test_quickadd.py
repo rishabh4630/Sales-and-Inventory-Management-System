@@ -241,9 +241,13 @@ class QuickAddValidationTests(unittest.TestCase):
         db.close()
         self.assertEqual(rows, 1)
 
-    def test_open_without_login(self):
-        # No login since 1 Dec 2026: quick-add works for anyone.
-        c = appmod.app.test_client()  # no session
+    def test_open_for_logged_in_user(self):
+        # Role-based login since 2 Dec 2026: quick-add needs a signed-in
+        # shopkeeper; anonymous requests are sent to /login.
+        anon = appmod.app.test_client()  # no session
+        self.assertEqual(
+            quick_add(anon, barcode="8901030800018").status_code, 302)
+        c = make_client()
         r = quick_add(c, barcode="8901030800018")
         self.assertEqual(r.status_code, 201)
         self.assertTrue(r.get_json().get("created"))
@@ -275,9 +279,9 @@ class QuickAddModalTests(unittest.TestCase):
 
     def test_route_count_61(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 71)
+        self.assertEqual(len(rules), 76)
         decorators = len([r for r in rules])
-        self.assertEqual(decorators, 71)
+        self.assertEqual(decorators, 76)
 
     def test_no_duplicate_rules(self):
         seen = set()

@@ -52,6 +52,7 @@ from datetime import date, timedelta
 from functools import wraps
 
 from flask import Flask, flash, g, has_request_context, jsonify, redirect, render_template_string, request, send_file, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -59,6 +60,9 @@ DATABASE = os.path.join(BASE_DIR, "inventory.db")
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "sales-inventory-dev-key-change-me")
+# Login sessions last 12 hours (set permanent at sign-in). The session
+# cookie is HttpOnly by Flask's default; the secret key signs it.
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
 
 # Free AI keys -- read ONLY from the environment, never from code, chat
 # or memory. GEMINI_API_KEY: free key from Google AI Studio (no card);
@@ -275,6 +279,10 @@ def _migrate(db):
         "products": [("expiry_date", "TEXT"), ("barcode", "TEXT"), ("image_url", "TEXT")],
         "customer_orders": [("discount", "REAL NOT NULL DEFAULT 0")],
         "deliveries": [("partner", "TEXT"), ("eta", "TEXT")],
+        # Login (Dec 2026): password_hash for every account; phone for
+        # customer accounts (their login id + the key that links them to
+        # their orders, matched on the last 10 digits).
+        "users": [("password_hash", "TEXT"), ("phone", "TEXT")],
     }
     for tbl, additions in wanted.items():
         have = cols.get(tbl, set())
@@ -374,18 +382,26 @@ def _has_admin(db):
 def is_admin():
     """True for role 'admin'. Safety net: when NO admin exists at all
     (e.g. an old DB where the earliest user was stored as 'customer'
-    before roles existed), the earliest registered user counts as admin
-    so the shop is never locked out of its own admin tools. An admin
-    can always set explicit roles on /users."""
+    before roles existed), the earliest registered NON-customer user
+    counts as admin so the shop is never locked out of its own admin
+    tools. A customer must NEVER be promoted by this fallback: on a
+    fresh DB the first account can be a customer who registered before
+    anyone visited /login, and promoting them would hand them deletes,
+    cost prices and /users. An admin can always set explicit roles on
+    /users."""
     u = current_user()
     if not u:
         return False
     if u["role"] == "admin":
         return True
+    if u["role"] == "customer":
+        return False
     try:
         db = get_db()
         if not _has_admin(db):
-            first = db.execute("SELECT id FROM users ORDER BY id LIMIT 1").fetchone()
+            first = db.execute(
+                "SELECT id FROM users WHERE role != 'customer' ORDER BY id LIMIT 1"
+            ).fetchone()
             if first and first["id"] == u["id"]:
                 return True
     except Exception:
@@ -1754,11 +1770,84 @@ def _local_admin_user(db):
 
 
 def current_user():
+    """The signed-in user, or None when nobody is signed in. Since Dec
+    2026 the app requires a login: there is no silent fallback to the
+    admin row any more (the old fallback made everyone an admin)."""
     if "user_id" in session:
         return get_db().execute(
-            "SELECT id, name, email, role, created_on FROM users WHERE id=?", (session["user_id"],)
+            "SELECT id, name, email, phone, role, created_on FROM users WHERE id=?", (session["user_id"],)
         ).fetchone()
-    return _local_admin_user(get_db())
+    return None
+
+
+def _norm_phone(raw):
+    """Last 10 digits of a phone number, or "" when it is not a valid
+    10-digit Indian mobile. Normalising both sides lets an order stored
+    as "+91 98765 43210" match a login of "9876543210"."""
+    digits = "".join(ch for ch in (raw or "") if ch.isdigit())
+    if len(digits) > 10:
+        digits = digits[-10:]
+    return digits if len(digits) == 10 else ""
+
+
+def _customer_phone():
+    """Normalised phone of the signed-in customer, else None."""
+    u = current_user()
+    if not u or u["role"] != "customer":
+        return None
+    return _norm_phone(u["phone"] or "")
+
+
+def _order_is_mine(order_phone):
+    """True when a customer_orders phone_no belongs to the signed-in
+    customer. Never True for staff/admin (they see all orders)."""
+    ph = _customer_phone()
+    return bool(ph) and _norm_phone(order_phone) == ph
+
+
+def _customer_orders(db):
+    """customer_orders rows visible to the signed-in user: a customer
+    sees only their own phone's orders; staff/admin see all."""
+    rows = db.execute(
+        "SELECT * FROM customer_orders ORDER BY order_date DESC, orderno DESC"
+    ).fetchall()
+    ph = _customer_phone()
+    if ph is None:
+        return rows
+    return [r for r in rows if _norm_phone(r["phone_no"]) == ph]
+
+
+@app.before_request
+def _require_login():
+    """Login enforcement (Dec 2026). Anonymous users may reach only the
+    login / register / logout pages, the language toggle and static
+    files; everything else redirects to /login. A signed-in customer
+    may reach only their own pages (home, orders, invoices, their
+    bills, products browse, profile); every other page flashes and
+    sends them home. Staff and admin are unrestricted here — their
+    limits (no deletes, no cost prices, admin-only pages) are enforced
+    by can_delete/can_see_cost/@admin_required as before."""
+    path = request.path
+    if (
+        path in ("/login", "/register", "/logout")
+        or path.startswith("/static/")
+        or path in ("/manifest.json", "/sw.js", "/icon-192.png", "/icon-512.png")
+        or path.startswith("/lang/")
+    ):
+        return None
+    user = current_user()
+    if user is None:
+        return redirect(url_for("login"))
+    if user["role"] == "customer":
+        if path in ("/", "/orders", "/invoices", "/products", "/profile") or path.startswith("/invoice/"):
+            if request.method == "POST" and path != "/profile":
+                # Customers never place orders or add products.
+                flash("That action is not allowed for your account.", "error")
+                return redirect(url_for("home"))
+            return None
+        flash("That page is not available for your account.", "error")
+        return redirect(url_for("home"))
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -1778,7 +1867,7 @@ I18N = {
     "en": {
         "dashboard": "Dashboard", "new_sale": "New Sale", "billing": "Billing", "sales_history": "Sales History",
         "invoices": "Invoices", "returns": "Returns & Refunds", "products": "Products",
-        "categories": "Categories", "stock_alerts": "Stock Alerts", "stock_audit": "Stock Audit", "reorder": "Reorder List", "scan_add": "Scan & Add", "all_orders": "All Orders",
+        "categories": "Categories", "stock_alerts": "Stock Alerts", "stock_audit": "Stock Audit", "reorder": "Reorder List", "scan_add": "Scan & Add", "all_orders": "All Orders", "my_orders": "My Orders",
         "deliveries": "Deliveries", "customers": "Customers", "suppliers": "Suppliers",
         "employees": "Employees", "purchase": "Purchase", "supplier_orders": "Supplier Orders",
         "shop_expenses": "Shop Expenses", "reports": "Reports & Analytics",
@@ -1796,7 +1885,7 @@ I18N = {
     "hi": {
         "dashboard": "\u0921\u0948\u0936\u092c\u094b\u0930\u094d\u0921", "new_sale": "\u0928\u0908 \u092c\u093f\u0915\u094d\u0930\u0940", "billing": "\u092c\u093f\u0932\u093f\u0902\u0917", "sales_history": "\u092c\u093f\u0915\u094d\u0930\u0940 \u0907\u0924\u093f\u0939\u093e\u0938",
         "invoices": "\u092c\u093f\u0932", "returns": "\u0935\u093e\u092a\u0938\u0940 \u0914\u0930 \u0930\u093f\u092b\u0902\u0921", "products": "\u0909\u0924\u094d\u092a\u093e\u0926",
-        "categories": "\u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901", "stock_alerts": "\u0938\u094d\u091f\u0949\u0915 \u091a\u0947\u0924\u093e\u0935\u0928\u0940", "stock_audit": "\u0938\u094d\u091f\u0949\u0915 \u0911\u0921\u093f\u091f", "reorder": "\u092b\u093f\u0930 \u0938\u0947 \u092e\u0901\u0917\u093e\u090f\u0901", "scan_add": "\u0938\u094d\u0915\u0948\u0928 \u0914\u0930 \u091c\u094b\u0921\u093c\u0947\u0902", "all_orders": "\u0938\u092d\u0940 \u0911\u0930\u094d\u0921\u0930",
+        "categories": "\u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901", "stock_alerts": "\u0938\u094d\u091f\u0949\u0915 \u091a\u0947\u0924\u093e\u0935\u0928\u0940", "stock_audit": "\u0938\u094d\u091f\u0949\u0915 \u0911\u0921\u093f\u091f", "reorder": "\u092b\u093f\u0930 \u0938\u0947 \u092e\u0901\u0917\u093e\u090f\u0901", "scan_add": "\u0938\u094d\u0915\u0948\u0928 \u0914\u0930 \u091c\u094b\u0921\u093c\u0947\u0902", "all_orders": "\u0938\u092d\u0940 \u0911\u0930\u094d\u0921\u0930", "my_orders": "मेरे ऑर्डर",
         "deliveries": "\u0921\u093f\u0932\u0940\u0935\u0930\u0940", "customers": "\u0917\u094d\u0930\u093e\u0939\u0915", "suppliers": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e",
         "employees": "\u0915\u0930\u094d\u092e\u091a\u093e\u0930\u0940", "purchase": "\u0916\u0930\u0940\u0926", "supplier_orders": "\u0906\u092a\u0942\u0930\u094d\u0924\u093f\u0915\u0930\u094d\u0924\u093e \u0911\u0930\u094d\u0921\u0930",
         "shop_expenses": "\u0926\u0941\u0915\u093e\u0928 \u0915\u0947 \u0916\u0930\u094d\u091a", "reports": "\u0930\u093f\u092a\u094b\u0930\u094d\u091f \u0914\u0930 \u0935\u093f\u0936\u094d\u0932\u0947\u0937\u0923",
@@ -1823,6 +1912,8 @@ def t(key):
 
 _TITLE_HI = {
     "Dashboard": "\u0921\u0948\u0936\u092c\u094b\u0930\u094d\u0921",
+    "Log in": "लॉग इन",
+    "Create a Customer Account": "ग्राहक खाता बनाएं",
     "AI Assistant": "\u090f\u0906\u0908 \u0938\u0939\u093e\u092f\u0915",
     "Category Details": "\u0936\u094d\u0930\u0947\u0923\u0940 \u0935\u093f\u0935\u0930\u0923",
     "Categories": "\u0936\u094d\u0930\u0947\u0923\u093f\u092f\u093e\u0901",
@@ -2086,6 +2177,60 @@ _BODY_HI = {
     'data-more="Show more"': 'data-more="और दिखाएं"',
     'data-less="Show less"': 'data-less="कम दिखाएं"',
     'placeholder="Specify reason"': 'placeholder="कारण लिखें"',
+    # --- login / register / profile / users ---
+    "<h2>Log in</h2>": "<h2>लॉग इन करें</h2>",
+    "Sign in to your account. Customers see only their own orders; shopkeepers run the shop; the admin is the shop owner.": "अपने खाते में लॉग इन करें। ग्राहक सिर्फ अपने ऑर्डर देखते हैं; दुकानदार दुकान चलाते हैं; एडमिन दुकान के मालिक हैं।",
+    "<h3>Admin setup</h3>": "<h3>एडमिन सेटअप</h3>",
+    "First run: set the shop admin password (at least 8 characters). Do this right after deploy — until it is set, anyone with this link could set it first.": "पहली बार: दुकान के एडमिन का पासवर्ड सेट करें (कम से कम 8 अक्षर)। डिप्लॉय के तुरंत बाद करें — जब तक सेट नहीं होता, इस लिंक वाला कोई भी इसे पहले सेट कर सकता है।",
+    "<h3>Shopkeeper</h3>": "<h3>दुकानदार</h3>",
+    "Log in with your mobile number.": "अपने मोबाइल नंबर से लॉग इन करें।",
+    "Shop staff and the admin log in here.": "दुकान के कर्मचारी और एडमिन यहाँ लॉग इन करें।",
+    ">Log in as Customer</button>": ">ग्राहक के रूप में लॉग इन करें</button>",
+    ">Log in as Shopkeeper</button>": ">दुकानदार के रूप में लॉग इन करें</button>",
+    '>New customer? <a href="/register">': '>नए ग्राहक हैं? <a href="/register">',
+    ">Create an account</a>": ">खाता बनाएं</a>",
+    ">Set Admin Password</button>": ">एडमिन पासवर्ड सेट करें</button>",
+    "<label>Email or name</label>": "<label>ईमेल या नाम</label>",
+    "<label>Phone</label>": "<label>फ़ोन</label>",
+    "<label>Password</label>": "<label>पासवर्ड</label>",
+    "<label>New admin password</label>": "<label>नया एडमिन पासवर्ड</label>",
+    "<label>Confirm password</label>": "<label>पासवर्ड दोबारा लिखें</label>",
+    'placeholder="10-digit mobile number"': 'placeholder="10 अंकों का मोबाइल नंबर"',
+    'placeholder="e.g. Admin or staff@shop.com"': 'placeholder="जैसे Admin या staff@shop.com"',
+    "<h2>Create a Customer Account</h2>": "<h2>ग्राहक खाता बनाएं</h2>",
+    "Register with your mobile number to see your orders and bills. Your details stay private to your account.": "अपने मोबाइल नंबर से रजिस्टर करें — अपने ऑर्डर और बिल देखें। आपकी जानकारी सिर्फ आपके खाते तक रहती है।",
+    "<h3>Customer Registration</h3>": "<h3>ग्राहक पंजीकरण</h3>",
+    "<label>Name</label>": "<label>नाम</label>",
+    ">Create Account</button>": ">खाता बनाएं</button>",
+    '>Already have an account? <a href="/login">': '>पहले से खाता है? <a href="/login">',
+    ">Log in</a>": ">लॉग इन करें</a>",
+    "<h3>Change Password</h3>": "<h3>पासवर्ड बदलें</h3>",
+    "<label>Current password</label>": "<label>मौजूदा पासवर्ड</label>",
+    "<label>New password</label>": "<label>नया पासवर्ड</label>",
+    "<label>Confirm new password</label>": "<label>नया पासवर्ड दोबारा लिखें</label>",
+    ">Change Password</button>": ">पासवर्ड बदलें</button>",
+    "<dt>Phone</dt>": "<dt>फ़ोन</dt>",
+    "<h3>Add User</h3>": "<h3>उपयोगकर्ता जोड़ें</h3>",
+    "Customer accounts log in with their mobile number; the email is made from it automatically. Staff and admin log in with email (or name) + password. Passwords are stored hashed, never shown.": "ग्राहक खाते मोबाइल नंबर से लॉग इन करते हैं; ईमेल उससे अपने आप बन जाता है। स्टाफ और एडमिन ईमेल (या नाम) + पासवर्ड से लॉग इन करते हैं। पासवर्ड हैश करके रखे जाते हैं, कभी दिखाए नहीं जाते।",
+    ">Add User</button>": ">उपयोगकर्ता जोड़ें</button>",
+    "<label>Email</label>": "<label>ईमेल</label>",
+    "<label>Role</label>": "<label>भूमिका</label>",
+    ">Set Role</button>": ">भूमिका सेट करें</button>",
+    ">Set Password</button>": ">पासवर्ड सेट करें</button>",
+    "<th>Set Password</th>": "<th>पासवर्ड सेट करें</th>",
+    'placeholder="New password"': 'placeholder="नया पासवर्ड"',
+    'placeholder="10-digit mobile (customer)"': 'placeholder="10 अंकों का मोबाइल (ग्राहक)"',
+    "Your orders with this shop.": "इस दुकान से आपके ऑर्डर।",
+    "<dt>Total orders</dt>": "<dt>कुल ऑर्डर</dt>",
+    "<dt>Total spent</dt>": "<dt>कुल खर्च</dt>",
+    "<dt>Delivered</dt>": "<dt>डिलीवर हुए</dt>",
+    "<dt>Pending</dt>": "<dt>बाकी</dt>",
+    "<h3>Latest orders</h3>": "<h3>हाल के ऑर्डर</h3>",
+    "No orders yet.": "अभी कोई ऑर्डर नहीं।",
+    ">View Bill</a>": ">बिल देखें</a>",
+    ">My Orders</a>": ">मेरे ऑर्डर</a>",
+    ">My Bills</a>": ">मेरे बिल</a>",
+    ">Browse Products</a>": ">उत्पाद देखें</a>",
     # --- expenses ---
     "<h2>Shop Expenses</h2>": "<h2>\u0926\u0941\u0915\u093e\u0928 \u0915\u0947 \u0916\u0930\u094d\u091a</h2>",
     "Rent, electricity, salary and other running costs. Recorded expenses flow into the P&amp;L report \u2014 net profit is revenue minus cost price and these expenses. Only an admin can delete an expense.": "\u0915\u093f\u0930\u093e\u092f\u093e, \u092c\u093f\u091c\u0932\u0940, \u0935\u0947\u0924\u0928 \u0914\u0930 \u0905\u0928\u094d\u092f \u091a\u0932 \u0930\u0939\u0947 \u0916\u0930\u094d\u091a\u0964 \u0926\u0930\u094d\u091c \u0916\u0930\u094d\u091a P&amp;L \u0930\u093f\u092a\u094b\u0930\u094d\u091f \u092e\u0947\u0902 \u091c\u093e\u0924\u0947 \u0939\u0948\u0902 \u2014 \u0936\u0941\u0926\u094d\u0927 \u0932\u093e\u092d = \u0915\u092e\u093e\u0908 \u0918\u091f\u093e \u0932\u093e\u0917\u0924 \u0914\u0930 \u092f\u0947 \u0916\u0930\u094d\u091a\u0964 \u0938\u093f\u0930\u094d\u092b \u090f\u0921\u092e\u093f\u0928 \u0916\u0930\u094d\u091a \u0939\u091f\u093e \u0938\u0915\u0924\u093e \u0939\u0948\u0964",
@@ -3024,58 +3169,64 @@ table tbody tr:hover td { background: rgba(99, 102, 241, .06); }
         <div class="brand-sub">Enterprise Edition</div>
       </div>
     </div>
+    {% if user_role %}
     <a href="/" class="{{ 'active' if active=='dashboard' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>{{ t('dashboard') }}</a>
-    <h3>{{ t('sec_sales') }}</h3>
+    {% if user_role != 'customer' %}<h3>{{ t('sec_sales') }}</h3>
     <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>{{ t('new_sale') }}</a>
-    <a href="/billing" class="{{ 'active' if active=='billing' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>{{ t('billing') }}</a>
+    <a href="/billing" class="{{ 'active' if active=='billing' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>{{ t('billing') }}</a>{% endif %}
     <a href="/invoices" class="{{ 'active' if active=='invoices' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>{{ t('invoices') }}</a>
-    <a href="/returns" class="{{ 'active' if active=='returns' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>{{ t('returns') }}</a>
+    {% if user_role != 'customer' %}<a href="/returns" class="{{ 'active' if active=='returns' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>{{ t('returns') }}</a>{% endif %}
     <h3>{{ t('sec_inventory') }}</h3>
     <a href="/products" class="{{ 'active' if active=='products' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8.5v7.5a2 2 0 0 1-1 1.7l-7 4a2 2 0 0 1-2 0l-7-4a2 2 0 0 1-1-1.7V8.5a2 2 0 0 1 1-1.7l7-4a2 2 0 0 1 2 0l7 4a2 2 0 0 1 1 1.7Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>{{ t('products') }}</a>
-    <a href="/categories" class="{{ 'active' if active=='categories' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>{{ t('categories') }}</a>
+    {% if user_role != 'customer' %}<a href="/categories" class="{{ 'active' if active=='categories' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>{{ t('categories') }}</a>
     <a href="/notifications" class="{{ 'active' if active=='notifications' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>{{ t('stock_alerts') }}</a>
     <a href="/audit" class="{{ 'active' if active=='audit' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>{{ t('stock_audit') }}</a>
     <a href="/reorder" class="{{ 'active' if active=='reorder' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg>{{ t('reorder') }}</a>
-    <a href="/products/scan-add" class="{{ 'active' if active=='scanadd' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>{{ t('scan_add') }}</a>
+    <a href="/products/scan-add" class="{{ 'active' if active=='scanadd' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>{{ t('scan_add') }}</a>{% endif %}
     <h3>{{ t('sec_orders') }}</h3>
-    <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>{{ t('all_orders') }}</a>
-    <a href="/deliveries" class="{{ 'active' if active=='deliveries' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8.5v7.5a2 2 0 0 1-1 1.7l-7 4a2 2 0 0 1-2 0l-7-4a2 2 0 0 1-1-1.7V8.5a2 2 0 0 1 1-1.7l7-4a2 2 0 0 1 2 0l7 4a2 2 0 0 1 1 1.7Z"/><path d="m9 12 2 2 4-4"/></svg>{{ t('deliveries') }}</a>
-    <h3>{{ t('sec_people') }}</h3>
+    <a href="/orders" class="{{ 'active' if active=='orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>{{ t('my_orders') if user_role == 'customer' else t('all_orders') }}</a>
+    {% if user_role != 'customer' %}<a href="/deliveries" class="{{ 'active' if active=='deliveries' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8.5v7.5a2 2 0 0 1-1 1.7l-7 4a2 2 0 0 1-2 0l-7-4a2 2 0 0 1-1-1.7V8.5a2 2 0 0 1 1-1.7l7-4a2 2 0 0 1 2 0l7 4a2 2 0 0 1 1 1.7Z"/><path d="m9 12 2 2 4-4"/></svg>{{ t('deliveries') }}</a>{% endif %}
+    {% if user_role != 'customer' %}<h3>{{ t('sec_people') }}</h3>
     <a href="/customers" class="{{ 'active' if active=='customers' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M15.5 3.1a4 4 0 0 1 0 7.8"/></svg>{{ t('customers') }}</a>
     <a href="/suppliers" class="{{ 'active' if active=='suppliers' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>{{ t('suppliers') }}</a>
-    <a href="/employees" class="{{ 'active' if active=='employees' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M15.5 3.1a4 4 0 0 1 0 7.8"/></svg>{{ t('employees') }}</a>
-    <h3>{{ t('sec_purchases') }}</h3>
+    <a href="/employees" class="{{ 'active' if active=='employees' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M15.5 3.1a4 4 0 0 1 0 7.8"/></svg>{{ t('employees') }}</a>{% endif %}
+    {% if user_role != 'customer' %}<h3>{{ t('sec_purchases') }}</h3>
     <a href="/purchase" class="{{ 'active' if active=='purchase' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1.6"/><circle cx="19" cy="21" r="1.6"/><path d="M2.5 3h2l2.6 12.5a2 2 0 0 0 2 1.5h8.8a2 2 0 0 0 2-1.6L21.5 7H6"/></svg>{{ t('purchase') }}</a>
     <a href="/supplier-orders" class="{{ 'active' if active=='supplier_orders' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>{{ t('supplier_orders') }}</a>
-    <a href="/expenses" class="{{ 'active' if active=='expenses' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>{{ t('shop_expenses') }}</a>
-    <h3>{{ t('sec_insight') }}</h3>
+    <a href="/expenses" class="{{ 'active' if active=='expenses' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>{{ t('shop_expenses') }}</a>{% endif %}
+    {% if user_role != 'customer' %}<h3>{{ t('sec_insight') }}</h3>
     <a href="/reports" class="{{ 'active' if active=='reports' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>{{ t('reports') }}</a>
-    <a href="/assistant" class="{{ 'active' if active=='assistant' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9Z"/></svg>{{ t('assistant') }}</a>
+    <a href="/assistant" class="{{ 'active' if active=='assistant' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9Z"/></svg>{{ t('assistant') }}</a>{% endif %}
     <h3>{{ t('sec_settings') }}</h3>
-    <a href="/users" class="{{ 'active' if active=='users' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/></svg>{{ t('user_management') }}</a>
+    {% if user_role == 'admin' %}<a href="/users" class="{{ 'active' if active=='users' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/></svg>{{ t('user_management') }}</a>{% endif %}
     <a href="/profile" class="{{ 'active' if active=='profile' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>{{ t('profile') }}</a>
-    <a href="/backup" class="{{ 'active' if active=='backup' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>{{ t('database_backup') }}</a>
-    <a href="/settings" class="{{ 'active' if active=='settings' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>{{ t('settings') }}</a>
-    <a href="/search" class="{{ 'active' if active=='search' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>{{ t('search') }}</a>
+    {% if user_role == 'admin' %}<a href="/backup" class="{{ 'active' if active=='backup' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>{{ t('database_backup') }}</a>{% endif %}
+    {% if user_role == 'admin' %}<a href="/settings" class="{{ 'active' if active=='settings' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>{{ t('settings') }}</a>{% endif %}
+    {% if user_role != 'customer' %}<a href="/search" class="{{ 'active' if active=='search' else '' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>{{ t('search') }}</a>{% endif %}
+    {% else %}
+    <a href="/login">Log in</a>
+    <a href="/register">Create an account</a>
+    {% endif %}
     <div class="side-foot">{% if user_name %}<div class="side-user"><div class="av">{{ user_name[0] | upper }}</div><div><b>{{ user_name }}</b><span>{{ user_email }}</span></div></div>{% endif %}Enterprise Edition &middot; Premium UI<br>Flask + SQLite &middot; Press <b>/</b> to search</div>
   </div>
   <div class="main">
     <div class="topbar">
       <button type="button" class="icon-btn menu-btn" id="menu-btn" aria-label="Toggle menu" title="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg></button>
       <div class="crumb"><span class="c-pre">Sales &amp; Inventory </span><b>/ {{ title }}</b></div>
-      <form class="top-search" method="get" action="/search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input name="q" id="top-search-input" placeholder="{{ t('search_ph') }}" aria-label="Search"><span class="kbd" data-kbd>Ctrl K</span></form>
+      {% if user_role and user_role != 'customer' %}<form class="top-search" method="get" action="/search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input name="q" id="top-search-input" placeholder="{{ t('search_ph') }}" aria-label="Search"><span class="kbd" data-kbd>Ctrl K</span></form>{% endif %}
       <div class="spacer"></div>
-      <a class="btn btn-small top-cta" href="/billing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New Bill</a>
-      <button type="button" class="theme-toggle hw-btn on" id="hw-btn" title="Barcode scanner" aria-label="USB / Bluetooth barcode scanner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5v14M7 5v14M11 5v14M14 5v14M18 5v14M21 5v14"/></svg><span class="hw-dot"></span></button>
-      <a class="bell" href="/notifications" title="{{ t('notifications') }}" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if low_count %}<span class="bell-badge">{{ low_count }}</span>{% endif %}</a>
+      {% if user_role and user_role != 'customer' %}<a class="btn btn-small top-cta" href="/billing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New Bill</a>{% endif %}
+      {% if user_role and user_role != 'customer' %}<button type="button" class="theme-toggle hw-btn on" id="hw-btn" title="Barcode scanner" aria-label="USB / Bluetooth barcode scanner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5v14M7 5v14M11 5v14M14 5v14M18 5v14M21 5v14"/></svg><span class="hw-dot"></span></button>{% endif %}
+      {% if user_role and user_role != 'customer' %}<a class="bell" href="/notifications" title="{{ t('notifications') }}" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if low_count %}<span class="bell-badge">{{ low_count }}</span>{% endif %}</a>{% endif %}
       <button type="button" class="theme-toggle" id="theme-toggle" title="{{ t('toggle_theme') }}" aria-label="Toggle dark mode"><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m4.9 19.1 1.4-1.4"/><path d="m17.7 6.3 1.4-1.4"/></svg></button>
       <a class="lang-toggle" href="/lang/{{ 'en' if lang == 'hi' else 'hi' }}" title="{{ t('lang_toggle') }}">{{ 'English' if lang == 'hi' else '\u0939\u093f\u0928\u094d\u0926\u0940' }}</a>
       <button type="button" class="lang-toggle" id="install-btn" style="display:none" title="Install app">Install</button>
       {% if user_name %}
       <div class="user-chip">
         <div class="user-avatar">{{ user_name[0] | upper }}</div>
-        <div class="user">{{ user_name }}<small>{{ user_email }}</small></div>
+        <div class="user">{{ user_name }}<small>{{ user_email }} &middot; {{ user_role }}</small></div>
       </div>
+      <a class="signout btn btn-small btn-ghost" href="/logout">Log out</a>
       {% endif %}
     </div>
     <div class="content">
@@ -3581,13 +3732,13 @@ document.addEventListener('click', function (e) {
   __deferredPrompt.userChoice.then(function () { __deferredPrompt = null; b.style.display = 'none'; });
 });
 </script>
-<nav class="bnav" id="bnav" aria-label="Quick navigation">
+{% if user_role %}<nav class="bnav" id="bnav" aria-label="Quick navigation">
   <a href="/" data-p="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Home</a>
-  <a href="/billing" data-p="/billing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>Bill</a>
-  <a href="/products/scan-add" data-p="/products/scan-add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></svg>Scan</a>
+  {% if user_role != 'customer' %}<a href="/billing" data-p="/billing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>Bill</a>{% endif %}
+  {% if user_role != 'customer' %}<a href="/products/scan-add" data-p="/products/scan-add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></svg>Scan</a>{% endif %}
   <a href="/products" data-p="/products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>Items</a>
   <button type="button" id="bnav-more"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>More</button>
-</nav>
+</nav>{% endif %}
 <button type="button" class="totop btn" id="totop" aria-label="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg></button>
 <div class="keys" id="keys" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts"><div class="keys-card">
   <h3>Keyboard shortcuts</h3>
@@ -3678,6 +3829,7 @@ def page(title, body, active=""):
         active=active,
         user_name=(user["name"] if user else None),
         user_email=(user["email"] if user else None),
+        user_role=(user["role"] if user else None),
         low_count=low_count,
         t=t,
         lang=session.get("lang", "en"),
@@ -3716,9 +3868,232 @@ def set_lang(code):
     return redirect(request.referrer or url_for("home"))
 
 
+# ---------------------------------------------------------------------------
+# Routes - Login, registration, logout (Dec 2026)
+# ---------------------------------------------------------------------------
+def _admin_needs_setup(db):
+    """True while the local admin row (admin@local) has no password yet.
+    Until the owner sets it right after deploy, anyone with the link
+    could set it first — so set it immediately after the first deploy."""
+    return not _local_admin_user(db)["password_hash"]
+
+
+def _do_login(user):
+    session.permanent = True  # honour PERMANENT_SESSION_LIFETIME (12h)
+    session["user_id"] = user["id"]
+    session["user_name"] = user["name"]
+    session["user_email"] = user["email"]
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    db = get_db()
+    if request.method == "POST":
+        if request.form.get("form") == "setup" and _admin_needs_setup(db):
+            pw = request.form.get("password", "")
+            pw2 = request.form.get("password2", "")
+            if len(pw) < 8:
+                flash("Admin password must be at least 8 characters.", "error")
+            elif pw != pw2:
+                flash("Passwords do not match.", "error")
+            else:
+                db.execute(
+                    "UPDATE users SET password_hash=? WHERE email=?",
+                    (generate_password_hash(pw), "admin@local"),
+                )
+                db.commit()
+                log_activity(db, "admin_setup", "Admin password set (first-run setup)")
+                db.commit()
+                flash("Admin password set — please log in.")
+            return redirect(url_for("login"))
+        kind = request.form.get("kind", "shopkeeper")
+        password = request.form.get("password", "")
+        user = None
+        if kind == "customer":
+            phone = _norm_phone(request.form.get("phone", ""))
+            if phone:
+                user = db.execute(
+                    "SELECT * FROM users WHERE role='customer' AND phone=?", (phone,)
+                ).fetchone()
+        else:
+            ident = request.form.get("identifier", "").strip()
+            if ident:
+                user = db.execute(
+                    "SELECT * FROM users WHERE (email=? OR name=?) AND role IN ('admin','staff')",
+                    (ident, ident),
+                ).fetchone()
+        if (
+            user is None
+            or not user["password_hash"]
+            or not check_password_hash(user["password_hash"], password)
+        ):
+            # Deliberately vague: never say whether the id or the
+            # password was wrong.
+            flash("Wrong login details — please try again.", "error")
+            return redirect(url_for("login"))
+        _do_login(user)
+        return redirect(url_for("home"))
+    setup = _admin_needs_setup(db)
+    setup_html = """
+<div class="panel"><h3>Admin setup</h3>
+  <p class="hint">First run: set the shop admin password (at least 8 characters). Do this right after deploy — until it is set, anyone with this link could set it first.</p>
+  <form method="post" action="/login"><input type="hidden" name="form" value="setup">
+  <div class="form-grid">
+    <div class="field"><label>New admin password</label><input type="password" name="password" required minlength="8" autocomplete="new-password"></div>
+    <div class="field"><label>Confirm password</label><input type="password" name="password2" required minlength="8" autocomplete="new-password"></div>
+  </div><button type="submit">Set Admin Password</button></form>
+</div>
+""" if setup else ""
+    body = """
+<h2>Log in</h2>
+<p class="hint">Sign in to your account. Customers see only their own orders; shopkeepers run the shop; the admin is the shop owner.</p>
+__SETUP__
+<div class="panel"><h3>Customer</h3>
+  <p class="hint">Log in with your mobile number.</p>
+  <form method="post" action="/login"><input type="hidden" name="form" value="login"><input type="hidden" name="kind" value="customer">
+  <div class="form-grid">
+    <div class="field"><label>Phone</label><input name="phone" inputmode="numeric" placeholder="10-digit mobile number" required></div>
+    <div class="field"><label>Password</label><input type="password" name="password" required autocomplete="current-password"></div>
+  </div><button type="submit">Log in as Customer</button></form>
+  <p class="hint">New customer? <a href="/register">Create an account</a></p>
+</div>
+<div class="panel"><h3>Shopkeeper</h3>
+  <p class="hint">Shop staff and the admin log in here.</p>
+  <form method="post" action="/login"><input type="hidden" name="form" value="login"><input type="hidden" name="kind" value="shopkeeper">
+  <div class="form-grid">
+    <div class="field"><label>Email or name</label><input name="identifier" placeholder="e.g. Admin or staff@shop.com" required></div>
+    <div class="field"><label>Password</label><input type="password" name="password" required autocomplete="current-password"></div>
+  </div><button type="submit">Log in as Shopkeeper</button></form>
+</div>
+""".replace("__SETUP__", setup_html)
+    return page("Log in", body, active="")
+
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    db = get_db()
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        phone = _norm_phone(request.form.get("phone", ""))
+        pw = request.form.get("password", "")
+        pw2 = request.form.get("password2", "")
+        if not name:
+            flash("Please enter your name.", "error")
+        elif not phone:
+            flash("Enter a valid 10-digit mobile number.", "error")
+        elif len(pw) < 6:
+            flash("Password must be at least 6 characters.", "error")
+        elif pw != pw2:
+            flash("Passwords do not match.", "error")
+        elif db.execute(
+            "SELECT id FROM users WHERE (phone=? AND role='customer') OR email=?",
+            (phone, phone + "@customer.local"),
+        ).fetchone():
+            flash("An account already exists for this number — please log in.", "error")
+        else:
+            try:
+                db.execute(
+                    "INSERT INTO users (name, email, role, phone, password_hash, created_on)"
+                    " VALUES (?,?,?,?,?,?)",
+                    (name, phone + "@customer.local", "customer", phone,
+                     generate_password_hash(pw), _today()),
+                )
+                # Keep the shop's customer list in sync with the account.
+                db.execute(
+                    "INSERT INTO customers (name, phone, created_on) VALUES (?,?,?)"
+                    " ON CONFLICT(name) DO UPDATE SET phone=excluded.phone",
+                    (name, phone, _today()),
+                )
+                db.commit()
+            except sqlite3.IntegrityError:
+                db.rollback()
+                flash("An account already exists for this number — please log in.", "error")
+                return redirect(url_for("register"))
+            user = db.execute(
+                "SELECT * FROM users WHERE email=?", (phone + "@customer.local",)
+            ).fetchone()
+            log_activity(db, "register", "Customer account created for %s" % name)
+            db.commit()
+            _do_login(user)
+            flash("Welcome, %s! Your account is ready." % name)
+            return redirect(url_for("home"))
+        return redirect(url_for("register"))
+    body = """
+<h2>Create a Customer Account</h2>
+<p class="hint">Register with your mobile number to see your orders and bills. Your details stay private to your account.</p>
+<div class="panel"><h3>Customer Registration</h3>
+  <form method="post" action="/register"><div class="form-grid">
+    <div class="field"><label>Name</label><input name="name" placeholder="e.g. Rahul Verma" required></div>
+    <div class="field"><label>Phone</label><input name="phone" inputmode="numeric" placeholder="10-digit mobile number" required></div>
+    <div class="field"><label>Password</label><input type="password" name="password" required minlength="6" autocomplete="new-password"></div>
+    <div class="field"><label>Confirm password</label><input type="password" name="password2" required minlength="6" autocomplete="new-password"></div>
+  </div><button type="submit">Create Account</button></form>
+  <p class="hint">Already have an account? <a href="/login">Log in</a></p>
+</div>
+"""
+    return page("Create a Customer Account", body, active="")
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+def _customer_home(db):
+    """Personal dashboard for a signed-in customer: only their own
+    orders, totals and latest bills. Shop-wide numbers never appear."""
+    u = current_user()
+    rows = _customer_orders(db)
+    ordernos = []
+    for r in rows:
+        if r["orderno"] not in ordernos:
+            ordernos.append(r["orderno"])
+    total_spent = round(sum(
+        float(r["price"]) * int(r["qty"]) - float(r["discount"] or 0) for r in rows
+    ), 2)
+    delivered = sum(1 for o in ordernos if any(
+        r["orderno"] == o and r["status"] == "Delivered" for r in rows
+    ))
+    pending = len(ordernos) - delivered
+    latest = []
+    for o in ordernos[:10]:
+        first = next(r for r in rows if r["orderno"] == o)
+        latest.append(
+            "<tr><td>%s</td><td>%s</td><td class='num'>%s</td><td>%s</td>"
+            "<td><a class='btn btn-small' href='/invoice/%s'>View Bill</a></td></tr>"
+            % (
+                _esc(o), _esc(first["p_name"]),
+                _rs(sum(float(r["price"]) * int(r["qty"]) - float(r["discount"] or 0)
+                        for r in rows if r["orderno"] == o)),
+                _status_badge(first["status"]), _esc(o),
+            )
+        )
+    body = """
+<h2>Namaste, __NAME__</h2>
+<p class="hint">Your orders with this shop.</p>
+<div class="panel"><dl class="kv">
+  <dt>Total orders</dt><dd>__N__</dd>
+  <dt>Total spent</dt><dd>__SPENT__</dd>
+  <dt>Delivered</dt><dd>__DEL__</dd>
+  <dt>Pending</dt><dd>__PEND__</dd>
+</dl></div>
+<div class="panel"><h3>Latest orders</h3>
+__TABLE__
+<p class="hint"><a href="/orders">My Orders</a> &middot; <a href="/invoices">My Bills</a> &middot; <a href="/products">Browse Products</a></p>
+</div>
+""" .replace("__NAME__", _esc(u["name"])).replace("__N__", str(len(ordernos))) \
+        .replace("__SPENT__", _rs(total_spent)).replace("__DEL__", str(delivered)) \
+        .replace("__PEND__", str(pending)) \
+        .replace("__TABLE__", ("<table><tr><th>Order</th><th>Product</th><th class='num'>Total</th><th>Status</th><th></th></tr>" + "".join(latest) + "</table>") if latest else "<p class='muted'>No orders yet.</p>")
+    return page("Dashboard", body, active="dashboard")
+
+
 @app.route("/")
 def home():
     db = get_db()
+    if current_role() == "customer":
+        return _customer_home(db)
     today = date.today()
     today_iso = today.isoformat()
     d7_ago = (today - timedelta(days=6)).isoformat()
@@ -5725,6 +6100,19 @@ def products():
     suppliers = db.execute("SELECT s_name FROM suppliers ORDER BY s_name").fetchall()
     admin = can_see_cost()
     can_del = can_delete()
+    is_customer = current_role() == "customer"
+    # Customers browse read-only: no import/scan/export/labels/audit
+    # buttons, no add form, no edit links (the POST routes are blocked
+    # by the login guard too — this only hides the affordances).
+    toolbar_btns = "" if is_customer else (
+        '<a class="btn btn-small btn-ghost" href="/products/import">CSV Import</a> '
+        '<a class="btn btn-small" href="/products/scan-add">Scan &amp; Add</a> '
+        '<a class="btn btn-small btn-ghost" href="/products/export.csv">Export CSV</a> '
+        '<button type="button" class="btn btn-small" data-scan-open>Scan Barcode</button> '
+        '<a class="btn btn-small btn-ghost" href="/products/labels?scope=all">Print Labels</a> '
+        '<a class="btn btn-small btn-ghost" href="/products/labels?scope=low">Low-Stock Labels</a> '
+        '<a class="btn btn-small btn-ghost" href="/audit">Stock Audit</a>'
+    )
     n_tot = max(n_all, 1)
 
     def _qs(**over):
@@ -5783,13 +6171,13 @@ def products():
                 ["Expiry", _fmt_date(r["expiry_date"]) if r["expiry_date"] else "-"],
                 ["Barcode", r["barcode"] or "-"],
             ],
-            "links": [["/products/edit/%s" % r["p_id"], "Edit Product"]],
+            "links": [] if is_customer else [["/products/edit/%s" % r["p_id"], "Edit Product"]],
         }))
         body_rows += (
             "<tr data-detail='%s'><td>%s</td><td>%s</td><td>%s</td><td class='num'>%s</td>"
             "<td>%s <b>%d</b></td><td>%s</td>%s<td>%s</td><td>%s</td>"
             "<td class='code-cell'><svg class='jsbarcode' data-value='%s'></svg><div class='qr' data-value='%s'></div></td>"
-            "<td><a class='btn btn-small btn-ghost' href='/products/edit/%s'>Edit</a> %s</td></tr>"
+            "<td>%s %s</td></tr>"
             % (
                 detail,
                 _esc(r["p_id"]),
@@ -5804,7 +6192,7 @@ def products():
                 _fmt_date(r["expiry_date"]) if r["expiry_date"] else "-",
                 _esc(r["p_id"]),
                 _esc("product:%s %s" % (r["p_id"], r["p_name"])),
-                _esc(r["p_id"]),
+                "" if is_customer else "<a class='btn btn-small btn-ghost' href='/products/edit/%s'>Edit</a>" % _esc(r["p_id"]),
                 del_btn,
             )
         )
@@ -5813,29 +6201,7 @@ def products():
         '<div class="field"><label>Cost Price (&#8377;)</label><input name="price" type="number" step="0.01" min="0" placeholder="1199"></div>'
         if admin else ""
     )
-    body = """
-<h2>Product Details</h2>
-<p class="hint">Products, price and stock. Click a row for details. Add a product, or update stock from Purchase.</p>
-<div class="panel">
-  <form method="get" action="/products"><div class="toolbar">
-    <div style="display:flex;gap:8px;flex:1;min-width:0"><input name="q" id="productsSearch" placeholder="Search products..." value="%s" style="flex:1;min-width:0"><button type="button" class="btn btn-small btn-ghost ai-mic" data-voice-target="productsSearch" data-voice-lang="en-IN" title="Bol kar likhein"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button></div>
-    <select name="cat"><option value="">All categories</option>%s</select>
-    <select name="sort" aria-label="Sort products">%s</select>
-    <input type="hidden" name="stock" value="%s">
-    <button type="submit" class="btn-small btn-ghost">Filter</button>
-    <a class="btn btn-small btn-ghost" href="/products/import">CSV Import</a>
-    <a class="btn btn-small" href="/products/scan-add">Scan &amp; Add</a>
-    <a class="btn btn-small btn-ghost" href="/products/export.csv">Export CSV</a>
-    <button type="button" class="btn btn-small" data-scan-open>Scan Barcode</button>
-    <a class="btn btn-small btn-ghost" href="/products/labels?scope=all">Print Labels</a>
-    <a class="btn btn-small btn-ghost" href="/products/labels?scope=low">Low-Stock Labels</a>
-    <a class="btn btn-small btn-ghost" href="/audit">Stock Audit</a>
-  </div></form>
-  %s
-  <table id="productsTable" data-no-enhance><tr><th>Code</th><th>Product</th><th>Category</th><th class='num'>Selling Price</th><th>Stock</th><th>Unit</th>%s<th>Supplier</th><th>Expiry</th><th>Barcode / QR</th><th></th></tr>%s</table>
-  %s
-</div>
-%s<div class="panel" id="addProduct"><h3>Add Product</h3>
+    add_panel = "" if is_customer else """<div class="panel" id="addProduct"><h3>Add Product</h3>
   <div class="ocr-toolbar" style="margin-bottom:10px">
     <button type="button" class="btn btn-small" id="ocrBtn">Label Photo se Bharo (OCR)</button>
     <input type="file" id="ocrFile" accept="image/*" capture="environment" style="display:none">
@@ -5858,20 +6224,7 @@ def products():
     <div class="field"><label>Description</label><div style="display:flex;gap:8px"><input name="p_desc" placeholder="Optional" style="flex:1;min-width:0"><button type="button" class="btn btn-small ai-describe-btn">AI se likho</button></div></div>
     <div class="field"><label>Photo (AI / URL, optional)</label><div style="display:flex;gap:8px"><input name="image_url" placeholder="AI photo ka link" style="flex:1;min-width:0"><button type="button" class="btn btn-small ai-image-btn">AI se photo banao</button></div><img class="ai-img-preview" alt="" style="display:none;max-width:160px;max-height:160px;border-radius:8px;margin-top:6px"><div class="hint ai-img-note" style="display:none">Pollinations (free, no key) se bani photo — ek photo me 45 second tak lag sakte hain, aur corner me chhota logo hota hai. Pasand na aaye to dobara banayein ya link hata dein.</div></div>
   </div><p id="aiStatus" class="hint" role="status"></p><button type="submit">Add Product</button><span id="autoAddNote" class="hint" role="status" style="margin-left:8px"></span></form>
-</div>
-%s
-""" % (
-        _esc(q),
-        _options(cats, "cat_id", "cat_name", cat_filter or None),
-        "".join('<option value="%s"%s>%s</option>' % (k, " selected" if k == sort_key else "", lab) for k, lab in (
-            ("", "Sort: Code"), ("name", "Name A-Z"), ("price_hi", "Price: high to low"), ("price_lo", "Price: low to high"),
-            ("stock_lo", "Stock: low first"), ("stock_hi", "Stock: high first"), ("expiry", "Expiry: soonest"))),
-        _esc(stock_f),
-        chips + bar,
-        cost_th,
-        body_rows if body_rows else "<tr><td colspan='11' class='muted'>No products match.</td></tr>",
-        pager_html,
-        new_code_notice,
+</div>""" % (
         _esc(new_name),
         "",
         _esc(new_code),
@@ -5880,8 +6233,41 @@ def products():
         _options(mesures, "mesure_name", "mesure_name"),
         _options(suppliers, "s_name", "s_name"),
         _esc(new_expiry),
-        scan_ui("products", json.dumps([s["s_name"] for s in suppliers]),
-                json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])) + OCR_SCRIPT + AI_SCRIPT,
+    )
+    body = """
+<h2>Product Details</h2>
+<p class="hint">Products, price and stock. Click a row for details. Add a product, or update stock from Purchase.</p>
+<div class="panel">
+  <form method="get" action="/products"><div class="toolbar">
+    <div style="display:flex;gap:8px;flex:1;min-width:0"><input name="q" id="productsSearch" placeholder="Search products..." value="%s" style="flex:1;min-width:0"><button type="button" class="btn btn-small btn-ghost ai-mic" data-voice-target="productsSearch" data-voice-lang="en-IN" title="Bol kar likhein"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button></div>
+    <select name="cat"><option value="">All categories</option>%s</select>
+    <select name="sort" aria-label="Sort products">%s</select>
+    <input type="hidden" name="stock" value="%s">
+    <button type="submit" class="btn-small btn-ghost">Filter</button>
+    %s
+  </div></form>
+  %s
+  <table id="productsTable" data-no-enhance><tr><th>Code</th><th>Product</th><th>Category</th><th class='num'>Selling Price</th><th>Stock</th><th>Unit</th>%s<th>Supplier</th><th>Expiry</th><th>Barcode / QR</th><th></th></tr>%s</table>
+  %s
+</div>
+%s%s
+%s
+""" % (
+        _esc(q),
+        _options(cats, "cat_id", "cat_name", cat_filter or None),
+        "".join('<option value="%s"%s>%s</option>' % (k, " selected" if k == sort_key else "", lab) for k, lab in (
+            ("", "Sort: Code"), ("name", "Name A-Z"), ("price_hi", "Price: high to low"), ("price_lo", "Price: low to high"),
+            ("stock_lo", "Stock: low first"), ("stock_hi", "Stock: high first"), ("expiry", "Expiry: soonest"))),
+        _esc(stock_f),
+        toolbar_btns,
+        chips + bar,
+        cost_th,
+        body_rows if body_rows else "<tr><td colspan='11' class='muted'>No products match.</td></tr>",
+        pager_html,
+        new_code_notice,
+        add_panel,
+        ("" if is_customer else scan_ui("products", json.dumps([s["s_name"] for s in suppliers]),
+                json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats]))) + ("" if is_customer else OCR_SCRIPT) + AI_SCRIPT,
     )
     return page("Products", body, active="products")
 
@@ -6693,6 +7079,11 @@ def orders():
         flash("Order %s placed. Total %s." % (orderno, _rs(product["sprice"] * qty - discount)))
         return redirect(url_for("orders"))
     rows = db.execute("SELECT * FROM customer_orders ORDER BY order_date DESC, orderno DESC").fetchall()
+    is_customer = current_role() == "customer"
+    if is_customer:
+        # A customer sees only their own phone's orders.
+        ph = _customer_phone()
+        rows = [r for r in rows if _norm_phone(r["phone_no"]) == ph]
     products = db.execute("SELECT p_id, p_name, qty FROM products ORDER BY p_name").fetchall()
     body_rows = ""
     for r in rows:
@@ -6709,7 +7100,8 @@ def orders():
                 ["Delivery due", _fmt_date(r["delivery_date"])],
                 ["Status", r["status"]],
             ],
-            "links": [["/invoice/%s" % r["orderno"], "View Invoice"], ["/deliveries", "Track Delivery"]],
+            "links": ([["/invoice/%s" % r["orderno"], "View Invoice"]] if is_customer else
+                      [["/invoice/%s" % r["orderno"], "View Invoice"], ["/deliveries", "Track Delivery"]]),
         }))
         body_rows += (
             "<tr data-detail='%s'><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='num'>%d</td>"
@@ -6748,10 +7140,7 @@ def orders():
     )
     # Categories for the scan modal's inline quick-add form.
     cats = db.execute("SELECT cat_id, cat_name FROM categories ORDER BY cat_name").fetchall()
-    body = """
-<h2>Customer Orders</h2>
-<p class="hint">Sales orders — placing one reduces stock automatically and creates a delivery. Click a row for details.</p>
-<div class="panel"><h3>New Customer Order</h3>
+    order_form = "" if is_customer else """<div class="panel"><h3>New Customer Order</h3>
   <form method="post" action="/orders"><div class="form-grid">
     <div class="field"><label>Customer Name</label><input name="c_name" list="customerList" placeholder="e.g. Rahul Verma" required></div>
     <div class="field"><label>PIN Code</label><input id="pinOrder" inputmode="numeric" maxlength="6" placeholder="e.g. 226001" autocomplete="off"><div id="pinOrderMsg" class="hint"></div></div>
@@ -6824,14 +7213,21 @@ def orders():
   }
 })();
 </script>
-</div>
+</div>""" % (cust_opts,)
+    order_tools = "" if is_customer else (
+        '<a class="btn btn-small btn-ghost" href="/orders/export.csv">Export as CSV</a> '
+        '<a class="btn btn-small" href="/products">+ New Product</a>'
+    )
+    body = """
+<h2>Customer Orders</h2>
+<p class="hint">Sales orders — placing one reduces stock automatically and creates a delivery. Click a row for details.</p>
+%s
 <div class="panel"><div class="toolbar" style="justify-content:space-between">
   <h3 style="margin:0">Order List</h3>
-  <span><a class="btn btn-small btn-ghost" href="/orders/export.csv">Export as CSV</a>
-  <a class="btn btn-small" href="/products">+ New Product</a></span>
+  <span>%s</span>
 </div><table><tr><th>Order</th><th>Customer</th><th>Product</th><th>Price</th><th class='num'>Qty</th><th class='num'>Discount</th><th class='num'>Total</th><th>Ordered</th><th>Delivery</th><th>Status</th><th></th></tr>%s</table></div>
 %s
-""" % (cust_opts, body_rows if body_rows else "<tr><td colspan='11' class='muted'>No orders yet.</td></tr>", scan_ui("orders", "[]", json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])))
+""" % (order_form, order_tools, body_rows if body_rows else "<tr><td colspan='11' class='muted'>No orders yet.</td></tr>", "" if is_customer else scan_ui("orders", "[]", json.dumps([{"id": c["cat_id"], "name": c["cat_name"]} for c in cats])))
     body = body.replace("__PROD_JSON__", prod_json)
     body += PIN_SCRIPT
     return page("Customer Orders", body, active="orders")
@@ -7525,7 +7921,7 @@ def _invoice_html(data, upi_id="", shop_name=""):
 @app.route("/invoices")
 def invoices():
     db = get_db()
-    rows = db.execute("SELECT * FROM customer_orders ORDER BY order_date DESC, orderno DESC").fetchall()
+    rows = _customer_orders(db)
     body_rows = "".join(
         "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='num'>%s</td><td>%s</td>"
         "<td><a class='btn btn-small' href='/invoice/%s'>View</a> "
@@ -7554,6 +7950,9 @@ def invoice_view(orderno):
     if data is None:
         flash("Order not found.", "error")
         return redirect(url_for("invoices"))
+    if current_role() == "customer" and not _order_is_mine(data["order"]["phone_no"]):
+        flash("That bill is not yours.", "error")
+        return redirect(url_for("home"))
     return page("Invoice " + data["inv_no"],
                 _invoice_html(data, get_setting(db, "upi_id"), get_setting(db, "shop_name", "Sales & Inventory")),
                 active="invoices")
@@ -7566,6 +7965,9 @@ def invoice_pdf(orderno):
     if data is None:
         flash("Order not found.", "error")
         return redirect(url_for("invoices"))
+    if current_role() == "customer" and not _order_is_mine(data["order"]["phone_no"]):
+        flash("That bill is not yours.", "error")
+        return redirect(url_for("home"))
     try:
         from weasyprint import HTML
     except Exception:
@@ -9301,21 +9703,103 @@ def users():
     body_rows = "".join(
         "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
         "<td><form method='post' action='/users/role/%d' style='display:inline'>"
-        "<select name='role'>%s</select> <button type='submit' class='btn-small'>Set Role</button></form></td></tr>"
+        "<select name='role'>%s</select> <button type='submit' class='btn-small'>Set Role</button></form></td>"
+        "<td><form method='post' action='/users/set-password/%d' style='display:inline'>"
+        "<input type='password' name='password' placeholder='New password' required minlength='6' style='width:130px'> "
+        "<button type='submit' class='btn-small'>Set Password</button></form></td></tr>"
         % (
             _esc(r["name"]), _esc(r["email"]), _esc(r["role"]), _fmt_date(r["created_on"] or ""),
             r["id"],
             "".join('<option value="%s"%s>%s</option>' % (role, " selected" if role == r["role"] else "", role)
                     for role in ("admin", "staff", "customer")),
+            r["id"],
         )
         for r in rows
     )
     body = """
 <h2>User Management</h2>
 <p class="hint">Shop user accounts. Admin sees everything including cost prices and deletes; staff cannot delete and cannot see cost prices; customer is view-only for management actions. Roles are enforced on the server, not just by hiding buttons.</p>
-<div class="panel"><table><tr><th>Name</th><th>Email</th><th>Role</th><th>Joined</th><th></th></tr>%s</table></div>
-""" % (body_rows if body_rows else "<tr><td colspan='5' class='muted'>No users yet.</td></tr>")
+<div class="panel"><h3>Add User</h3>
+  <form method="post" action="/users/add"><div class="form-grid">
+    <div class="field"><label>Name</label><input name="name" placeholder="e.g. Ramesh Kumar" required></div>
+    <div class="field"><label>Email</label><input name="email" placeholder="staff@shop.com (staff/admin)"></div>
+    <div class="field"><label>Role</label><select name="role"><option value="staff">staff</option><option value="admin">admin</option><option value="customer">customer</option></select></div>
+    <div class="field"><label>Phone</label><input name="phone" inputmode="numeric" placeholder="10-digit mobile (customer)"></div>
+    <div class="field"><label>Password</label><input type="password" name="password" required minlength="6" autocomplete="new-password"></div>
+  </div><p class="hint">Customer accounts log in with their mobile number; the email is made from it automatically. Staff and admin log in with email (or name) + password. Passwords are stored hashed, never shown.</p>
+  <button type="submit">Add User</button></form>
+</div>
+<div class="panel"><table><tr><th>Name</th><th>Email</th><th>Role</th><th>Joined</th><th></th><th>Set Password</th></tr>%s</table></div>
+""" % (body_rows if body_rows else "<tr><td colspan='6' class='muted'>No users yet.</td></tr>")
     return page("User Management", body, active="users")
+
+
+@app.route("/users/add", methods=["POST"])
+@admin_required
+def add_user():
+    db = get_db()
+    name = request.form.get("name", "").strip()
+    email = request.form.get("email", "").strip()
+    role = request.form.get("role", "").strip()
+    phone = _norm_phone(request.form.get("phone", ""))
+    pw = request.form.get("password", "")
+    if not name or role not in ("admin", "staff", "customer"):
+        flash("Fill the name and choose a valid role.", "error")
+    elif role == "customer" and not phone:
+        flash("A customer account needs a 10-digit mobile number.", "error")
+    elif role in ("admin", "staff") and ("@" not in email or " " in email):
+        flash("Enter a valid email for staff/admin accounts.", "error")
+    elif len(pw) < 6:
+        flash("Password must be at least 6 characters.", "error")
+    else:
+        if role == "customer":
+            email = phone + "@customer.local"
+        if db.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone():
+            flash("An account with that email already exists.", "error")
+            return redirect(url_for("users"))
+        try:
+            db.execute(
+                "INSERT INTO users (name, email, role, phone, password_hash, created_on)"
+                " VALUES (?,?,?,?,?,?)",
+                (name, email, role, phone or None, generate_password_hash(pw), _today()),
+            )
+            if role == "customer":
+                db.execute(
+                    "INSERT INTO customers (name, phone, created_on) VALUES (?,?,?)"
+                    " ON CONFLICT(name) DO UPDATE SET phone=excluded.phone",
+                    (name, phone, _today()),
+                )
+            db.commit()
+        except sqlite3.IntegrityError:
+            db.rollback()
+            flash("An account with that email already exists.", "error")
+            return redirect(url_for("users"))
+        log_activity(db, "add_user", "Admin added %s (%s) as %s" % (name, email, role))
+        db.commit()
+        flash("User %s added as %s." % (name, role))
+    return redirect(url_for("users"))
+
+
+@app.route("/users/set-password/<int:uid>", methods=["POST"])
+@admin_required
+def set_user_password(uid):
+    db = get_db()
+    pw = request.form.get("password", "")
+    target = db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    if target is None:
+        flash("User not found.", "error")
+    elif len(pw) < 6:
+        flash("Password must be at least 6 characters.", "error")
+    else:
+        db.execute(
+            "UPDATE users SET password_hash=? WHERE id=?",
+            (generate_password_hash(pw), uid),
+        )
+        db.commit()
+        log_activity(db, "set_password", "Admin reset password for %s" % target["email"])
+        db.commit()
+        flash("Password set for %s." % target["email"])
+    return redirect(url_for("users"))
 
 
 @app.route("/users/role/<int:uid>", methods=["POST"])
@@ -9410,9 +9894,36 @@ def settings():
     return page("Settings", body, active="settings")
 
 
-@app.route("/profile")
+@app.route("/profile", methods=["GET", "POST"])
 def profile():
     u = current_user()
+    db = get_db()
+    if request.method == "POST":
+        current = request.form.get("current", "")
+        new = request.form.get("new", "")
+        confirm = request.form.get("confirm", "")
+        stored = db.execute(
+            "SELECT password_hash FROM users WHERE id=?", (u["id"],)
+        ).fetchone()
+        stored_hash = stored["password_hash"] if stored else None
+        if stored_hash and not check_password_hash(stored_hash, current):
+            flash("Current password is wrong.", "error")
+        elif not stored_hash:
+            flash("No password is set for this account yet — ask the admin to set one on the Users page.", "error")
+        elif len(new) < 6:
+            flash("New password must be at least 6 characters.", "error")
+        elif new != confirm:
+            flash("New passwords do not match.", "error")
+        else:
+            db.execute(
+                "UPDATE users SET password_hash=? WHERE id=?",
+                (generate_password_hash(new), u["id"]),
+            )
+            db.commit()
+            log_activity(db, "change_password", "Password changed for %s" % u["email"])
+            db.commit()
+            flash("Password changed.")
+        return redirect(url_for("profile"))
     role_desc = {
         "admin": "Full access — cost prices, deletes, user management, backup and restore.",
         "staff": "Can add/edit and record sales — cannot delete records or see cost prices.",
@@ -9424,12 +9935,21 @@ def profile():
 <div class="panel"><dl class="kv">
   <dt>Name</dt><dd>__NAME__</dd>
   <dt>Email</dt><dd>__EMAIL__</dd>
+  <dt>Phone</dt><dd>__PHONE__</dd>
   <dt>Role</dt><dd>__ROLE__</dd>
   <dt>Access</dt><dd>__DESC__</dd>
   <dt>Theme</dt><dd>Use the sun/moon toggle in the topbar — saved on this device.</dd>
   <dt>Joined</dt><dd>__JOINED__</dd>
 </dl></div>
+<div class="panel"><h3>Change Password</h3>
+  <form method="post" action="/profile"><div class="form-grid">
+    <div class="field"><label>Current password</label><input type="password" name="current" required autocomplete="current-password"></div>
+    <div class="field"><label>New password</label><input type="password" name="new" required minlength="6" autocomplete="new-password"></div>
+    <div class="field"><label>Confirm new password</label><input type="password" name="confirm" required minlength="6" autocomplete="new-password"></div>
+  </div><button type="submit">Change Password</button></form>
+</div>
 """ .replace("__NAME__", _esc(u["name"])).replace("__EMAIL__", _esc(u["email"])) \
+        .replace("__PHONE__", _esc(u["phone"] or "-")) \
         .replace("__ROLE__", _esc(u["role"])).replace("__DESC__", role_desc) \
         .replace("__JOINED__", _fmt_date(u["created_on"] or ""))
     return page("Profile", body, active="profile")

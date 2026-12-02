@@ -37,40 +37,44 @@ def _db():
 
 
 def make_client(admin=True):
+    # Idempotent + lock-resilient: several tests/classes call this
+    # in one process (INSERT OR IGNORE), and a slow WeasyPrint
+    # render in an earlier test can hold a read lock on the DB
+    # while this insert waits -- retry instead of failing.
+    # admin=False inserts a REAL staff row: a stale user_id with no
+    # DB row is anonymous now (redirects to /login), so the old
+    # uid=999999 "staff view" no longer works.
+    name, email, role = (
+        ("Test Admin", "admin@test.local", "admin") if admin
+        else ("Staff", "staff@test.local", "staff")
+    )
     db = _db()
-    if admin:
-        # Idempotent + lock-resilient: several tests/classes call this
-        # in one process (INSERT OR IGNORE), and a slow WeasyPrint
-        # render in an earlier test can hold a read lock on the DB
-        # while this insert waits -- retry instead of failing.
-        for _attempt in range(120):
-            try:
-                db.execute(
-                    "INSERT OR IGNORE INTO users (name, email, role, created_on)"
-                    " VALUES (?,?,?,?)",
-                    ("Test Admin", "admin@test.local", "admin", "2026-11-29"),
-                )
-                db.commit()
-                break
-            except sqlite3.OperationalError as e:
-                if "locked" not in str(e):
-                    raise
-                db.rollback()
-                time.sleep(0.5)
-        else:
-            db.close()
-            raise AssertionError("make_client: users insert locked after 60s")
-        uid = db.execute(
-            "SELECT id FROM users WHERE email='admin@test.local'"
-        ).fetchone()[0]
+    for _attempt in range(120):
+        try:
+            db.execute(
+                "INSERT OR IGNORE INTO users (name, email, role, created_on)"
+                " VALUES (?,?,?,?)",
+                (name, email, role, "2026-11-29"),
+            )
+            db.commit()
+            break
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e):
+                raise
+            db.rollback()
+            time.sleep(0.5)
     else:
-        uid = 999999  # no such user row -> not admin (staff view)
+        db.close()
+        raise AssertionError("make_client: users insert locked after 60s")
+    uid = db.execute(
+        "SELECT id FROM users WHERE email=?", (email,)
+    ).fetchone()[0]
     db.close()
     c = appmod.app.test_client()
     with c.session_transaction() as s:
         s["user_id"] = uid
-        s["user_name"] = "Test Admin" if admin else "Staff"
-        s["user_email"] = "admin@test.local" if admin else "staff@test.local"
+        s["user_name"] = name
+        s["user_email"] = email
     return c
 
 
@@ -86,7 +90,7 @@ def first_orderno():
 class RouteInventoryTests(unittest.TestCase):
     def test_route_count_61(self):
         rules = list(appmod.app.url_map.iter_rules())
-        self.assertEqual(len(rules), 71)
+        self.assertEqual(len(rules), 76)
 
     def test_no_duplicate_rules(self):
         seen = set()
@@ -108,60 +112,71 @@ class RouteInventoryTests(unittest.TestCase):
             "service_worker", "icon_192", "icon_512", "set_lang",
             "product_labels", "delivery_receipt", "assistant",
             "api_ai_chat", "api_ai_describe",
+            "login", "logout", "register", "add_user", "set_user_password",
         ]:
             self.assertIn(ep, eps, "missing endpoint %s" % ep)
 
 
 class LoginTests(unittest.TestCase):
-    # No login at all since 1 Dec 2026: the old login/logout/auth
-    # routes are gone and every page is open.
-    def test_login_logout_auth_routes_gone(self):
+    # Role-based login since 2 Dec 2026: /login and /logout exist, the
+    # old Firebase auth route is gone, anonymous users are sent to /login.
+    def test_login_logout_routes_exist(self):
         c = appmod.app.test_client()
-        for path in ["/login", "/logout", "/auth/firebase"]:
-            self.assertEqual(c.get(path).status_code, 404, path)
-
-    def test_homepage_200_anonymous(self):
-        c = appmod.app.test_client()
-        r = c.get("/")
+        r = c.get("/login")
         self.assertEqual(r.status_code, 200)
         h = r.get_data(as_text=True)
+        self.assertIn("Customer", h)
+        self.assertIn("Shopkeeper", h)
         self.assertNotIn("Firebase", h)
-        self.assertNotIn("Sign In", h)
+        self.assertEqual(c.get("/logout").status_code, 302)
+        # The old Firebase auth route is gone: anonymous users are sent
+        # to /login before Flask would 404 (the login guard runs first).
+        r = c.get("/auth/firebase")
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].endswith("/login"))
+
+    def test_homepage_redirects_anonymous_to_login(self):
+        c = appmod.app.test_client()
+        r = c.get("/")
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].endswith("/login"))
 
 
 class AuthTests(unittest.TestCase):
-    def test_pages_open_without_login(self):
+    def test_pages_redirect_anonymous_to_login(self):
         anon = appmod.app.test_client()
         for path in ["/", "/products", "/invoices", "/reports/gst",
                      "/audit", "/settings", "/customers", "/expenses",
                      "/billing", "/users", "/profile"]:
             r = anon.get(path)
-            self.assertEqual(r.status_code, 200, path)
-            self.assertNotIn("Firebase", r.get_data(as_text=True), path)
+            self.assertEqual(r.status_code, 302, path)
+            self.assertTrue(r.headers["Location"].endswith("/login"), path)
 
-    def test_openfoodfacts_open(self):
+    def test_openfoodfacts_requires_login(self):
         anon = appmod.app.test_client()
         r = anon.get("/api/product/openfoodfacts?code=3017620422003")
-        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].endswith("/login"))
 
 
 class NavigationTests(unittest.TestCase):
     def test_sidebar_and_topbar_without_valid_user(self):
-        # Stale session: user_id set but no matching users row, so
-        # page() gets user_name=None -- the old code hid everything.
-        stale = make_client(admin=False)
-        h = stale.get("/products").get_data(as_text=True)
-        self.assertIn('<div class="sidebar">', h)
-        self.assertIn('href="/"', h)
-        self.assertIn('href="/products"', h)
-        self.assertIn('href="/products" class="active"', h)
-        self.assertIn('<div class="topbar">', h)
-        self.assertIn('id="theme-toggle"', h)
-        self.assertIn('lang-toggle', h)
-        self.assertIn('id="install-btn"', h)
-        self.assertIn('class="bell"', h)
+        # Stale session: user_id set but no matching users row -- the
+        # session is anonymous now, so /products redirects to /login.
+        # The login page shows only Log in / Create an account links.
+        stale = appmod.app.test_client()
+        with stale.session_transaction() as sess:
+            sess["user_id"] = 999999
+            sess["user_name"] = "Ghost"
+            sess["user_email"] = "ghost@test.local"
+        r = stale.get("/products")
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].endswith("/login"))
+        h = stale.get("/products", follow_redirects=True).get_data(as_text=True)
+        self.assertIn('href="/login"', h)
+        self.assertIn('href="/register"', h)
         self.assertNotIn('<div class="user-chip">', h)
-        self.assertNotIn('<a class="signout"', h)
+        self.assertNotIn('class="signout', h)
 
     def test_sidebar_active_section_highlight(self):
         c = make_client(admin=True)
@@ -179,14 +194,16 @@ class NavigationTests(unittest.TestCase):
         h = c.get("/products").get_data(as_text=True)
         self.assertIn('<div class="user-chip">', h)
         self.assertIn("Test Admin", h)
-        # No sign-out anywhere: there is no login, so no logout link.
-        self.assertNotIn('<a class="signout"', h)
+        # Signed-in users get a Log out link in the topbar now.
+        self.assertIn('class="signout', h)
+        self.assertIn('href="/logout"', h)
 
-    def test_sidebar_links_open_when_anonymous(self):
+    def test_sidebar_links_redirect_anonymous_to_login(self):
         anon = appmod.app.test_client()
         for path in ["/", "/products", "/orders", "/customers"]:
             r = anon.get(path)
-            self.assertEqual(r.status_code, 200, path)
+            self.assertEqual(r.status_code, 302, path)
+            self.assertTrue(r.headers["Location"].endswith("/login"), path)
 
 
 class PageSmokeTests(unittest.TestCase):
