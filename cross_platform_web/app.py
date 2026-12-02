@@ -6375,7 +6375,9 @@ SCAN_ADD_HTML = """
   function say(m, err) { status.textContent = m; status.classList.toggle('scan-error', !!err); }
   function beep() { try { var a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.value = .06; o.start(); setTimeout(function () { o.stop(); a.close(); }, 110); if (navigator.vibrate) navigator.vibrate(40); } catch (e) {} }
   function cancelTimer() { if (timer) { clearInterval(timer); timer = null; } var c = $('saCountdown'); if (c) c.textContent = ''; }
-  function ready() { cancelTimer(); current = null; busy = false; codeIn.value = ''; codeIn.focus(); if (scanner && scanner.getState && scanner.getState() === 2) { try { scanner.resume(); } catch (e) {} } say('Ready \\u2014 scan the next product.'); }
+  /* html5-qrcode states: 2 = SCANNING, 3 = PAUSED. pause() leaves the scanner at 3, so resume must be guarded by 3, not 2 (guarding by 2 never fires after a pause). */
+  function resumeCam() { if (scanner && scanner.getState && scanner.getState() === 3) { try { scanner.resume(); } catch (e) {} } }
+  function ready() { cancelTimer(); current = null; busy = false; codeIn.value = ''; codeIn.focus(); resumeCam(); say('Ready \\u2014 scan the next product.'); }
   function empty() { card.innerHTML = '<div class="sa-empty"><div class="sa-ico">&#128722;</div><b>Waiting for a scan</b><span class="muted">The product will appear here.</span></div>'; }
   function logAdd(text) { var l = $('saLog'); if (!added) { l.className = ''; l.innerHTML = ''; } added++; $('saCount').textContent = added + ' added'; var d = document.createElement('div'); d.className = 'rail-row'; d.innerHTML = text; l.insertBefore(d, l.firstChild); }
 
@@ -6385,9 +6387,9 @@ SCAN_ADD_HTML = """
     busy = true; cancelTimer(); beep(); say('Looking up ' + code + '\\u2026');
     if (scanner && scanner.getState && scanner.getState() === 2) { try { scanner.pause(true); } catch (e) {} }
     fetch('/api/product/scan-info?code=' + encodeURIComponent(code)).then(function (r) { return r.json(); }).then(function (d) {
-      if (d.error) { say(d.error, true); busy = false; return; }
+      if (d.error) { say(d.error, true); busy = false; resumeCam(); return; }
       if (d.status === 'exists') showExists(d); else showNew(d, code);
-    }).catch(function () { say('Could not look that up. Check your connection.', true); busy = false; });
+    }).catch(function () { say('Could not look that up. Check your connection.', true); busy = false; resumeCam(); });
   }
 
   function showExists(d) {

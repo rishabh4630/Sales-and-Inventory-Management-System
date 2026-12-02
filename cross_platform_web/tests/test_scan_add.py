@@ -40,6 +40,23 @@ class ScanAddTests(unittest.TestCase):
         self.assertIn("saCode", b)
         self.assertIn("Scan &amp; Add", b)
 
+    def test_camera_resumes_after_scan(self):
+        # Regression guard (2 Dec 2026): after pause() the html5-qrcode
+        # state is PAUSED (3), not SCANNING (2). ready() used to guard
+        # resume() on state 2, so the camera never resumed after the
+        # first scan and the page sat on "Scanner paused" even though
+        # the status line said "Ready -- scan the next product."
+        b = self.c.get("/products/scan-add").get_data(as_text=True)
+        self.assertIn("function resumeCam()", b)
+        self.assertIn("getState() === 3", b)
+        self.assertEqual(b.count("scanner.resume()"), 1)  # only inside resumeCam
+        self.assertGreaterEqual(b.count("resumeCam()"), 4)  # def + ready + 2 error paths
+        self.assertIn("codeIn.focus(); resumeCam();", b)  # ready()
+        self.assertIn("say(d.error, true); busy = false; resumeCam(); return;", b)
+        self.assertIn("busy = false; resumeCam(); });", b)  # fetch catch
+        # the pause guard (pause only while SCANNING) must stay as-is
+        self.assertIn("getState() === 2) { try { scanner.pause(true);", b)
+
     def test_new_product_from_openfoodfacts(self):
         off = {"name": "Parle-G Biscuits", "brand": "Parle", "image": "https://x/y.jpg", "category": "Biscuits and cakes", "quantity": "100 g"}
         with mock.patch.object(appmod, "openfoodfacts_lookup", return_value=off), \
